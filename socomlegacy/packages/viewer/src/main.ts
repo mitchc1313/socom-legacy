@@ -15,7 +15,7 @@ import { createPageShot, type PageShot } from './forge/camera/pageShot';
 import type { ViewerHook } from './hook';
 import { createSoloTestroomTarget, soloJson, type SoloTestroomTarget } from './testroom/agent/target';
 import { testroomAntialias, testroomCoplanarOffset } from './testroomAntialias';
-import { testroomMapSide, testroomOfflineSide, testroomSide, testroomSoloSide } from './testroomSide';
+import { TESTROOM_SIDE_PARAM, testroomMapSide, testroomOfflineSide, testroomSide, testroomSoloSide } from './testroomSide';
 import { publishSoloAgentApi } from './testroom/agent/host';
 import { createLiveLocalPackDrivers } from './testroom/agent/packs';
 import { attestSoloAddress, modelPreviewAddress } from './testroom/agent/address';
@@ -34,6 +34,7 @@ import { shouldReopenArmory } from './mods/armoryReopen';
 import { mountModPanel } from './mods/panel';
 import { installZombies } from './zombies/mode';
 import { ZombieDeath } from './zombies/death';
+import { installAimTrainer } from './aimTrainer/mode';
 import { createRenderer, PS2_FRAME, type Backend, type Presentation } from './renderer';
 import type { LinkLog } from './linkLog';
 import { rehearse } from './rehearsal';
@@ -1454,6 +1455,25 @@ const zombies = zombieDeath && installZombies({
   resetDeath: () => { zombieDeath.reset(); },
 });
 if (zombieDeath && zombies) zombieDeath.onRestart = () => { void zombies.start(); };
+/**
+ * The test room's aim trainer (`./aimTrainer`, AIM_TRAINER_ADAPTATION): a browser addition with no original. Its targets
+ * are seats of the page's own offline room (`solo`), which is made with the trainer's hooks (`roomOptions`, at the room's
+ * making below); it never starts in a networked match, and a replay frame (`REPLAY_WORLD`) mounts none of it.
+ */
+const aimTrainer = REPLAY_WORLD ? null : installAimTrainer({
+  room: () => solo?.room ?? null,
+  events: () => (solo && net ? net.client : null),
+  grid: () => walk.grid(),
+  outfits: (side) => (loaded?.types?.[side] ?? []).map((b, i) => b?.model ?? b?.character ?? `outfit ${i + 1}`),
+  playerSide: () => matchSide(),
+  switchSide: (side) => {
+    const url = new URL(globalThis.location.href);
+    if (side === 'seal') url.searchParams.delete(TESTROOM_SIDE_PARAM); else url.searchParams.set(TESTROOM_SIDE_PARAM, side);
+    globalThis.location.assign(url.toString());
+  },
+  inMatch: () => net !== null && solo === null,     // OT.R70's line, as the zombies': every networked match the page holds is `net`
+  settings: pageSettings,
+});
 /** The name the player set (`s2u.mp.name`), or '' for the server's guest name (W3.R12). */
 function playerName(): string {
   try { return globalThis.localStorage?.getItem('s2u.mp.name') ?? ''; } catch { return ''; }
@@ -2732,6 +2752,12 @@ function connectNet(map: LoadedMap): void {
         // The page's player is the host's SEAL (`?side=terrorist`: a Terrorist, TESTROOM-SIDE); its type's record is the developer's kit when one was asked for.
         rules: RULES, kits: map.arsenal ?? null, soloKit: () => loadouts.devKit(),
         ...(TESTROOM_SIDE === 'seal' ? {} : { soloSide: testroomSoloSide(TESTROOM_SIDE) }),   // TESTROOM-SIDE (an adaptation): `?side=terrorist` seats it a Terrorist
+        // AIM_TRAINER_ADAPTATION: the trainer's hooks (its targets' steps and round start, the combat report it reads) and its
+        // targets' sides ahead of the page's own; with no target seated, the side above, unchanged.
+        ...(aimTrainer ? {
+          ...aimTrainer.roomOptions(),
+          soloSide: ((base) => (id: number) => aimTrainer.range.sideOf(id) ?? base?.(id))(TESTROOM_SIDE === 'seal' ? undefined : testroomSoloSide(TESTROOM_SIDE)),
+        } : {}),
         bodies: hitBodiesOfPage(map, playClips),        // each side's own capsules, as the server's (`./teamBody`)
         // RB-47 (RB.R4, RB.R6; OT.R114, a browser adaptation): the mouse's turn cap off -- the player's mover on the open look
         // gate (`./net/lookGate` 'free'; a CPU seat keeps the law, match `room.ts` `newSim`) where the page reads the mouse.
@@ -2799,6 +2825,7 @@ function show(map: LoadedMap): void {
   const variant = testroomVariant(loadVariantSearch(SEARCH, variantPick, wantedMap, map.archive), map, undefined, { online: !!NET.url });   // DAY-FIX2 F3: offline only
   if (variant) { map = customOffline.has(map) ? customOffline.mark(variant.map) : variant.map; ui.setStatus(variant.line, variant.applied ? 'ok' : 'error'); }
   zombies?.reset({ restore: false });             // #395 F1: the map load makes its own room
+  aimTrainer?.reset();                            // AIM_TRAINER_ADAPTATION: a new map ends the run (its room goes with it)
   const t0 = performance.now();
   loaded = map;
   const pieceList = document.getElementById('model-pack-pieces');

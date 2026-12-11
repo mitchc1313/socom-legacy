@@ -11,7 +11,9 @@ import { DEDICATED_NEXT_MATCH_ADAPTATION, IDLE_KICK_ADAPTATION } from '../src/ro
  * branches at P33 (2026-11-03): nine the solo room's one-player match (`SOLO_ROUND_PLACEHOLDER`, research 101) or the
  * idle kick's absence (`IDLE_KICK_ADAPTATION`, research 101 section 3 B13); one, the developer's `&kit=` (`soloKit`),
  * has no row -- named here and reported by P33, not given one. Twelve since PR #941 (SEAT_CLAIM_ADAPTATION, 2026-11-25):
- * its two seat-hold branches leave the solo room out as `abandonIfSideEmpty` does (`SOLO_ROUND_PLACEHOLDER`).
+ * its two seat-hold branches leave the solo room out as `abandonIfSideEmpty` does (`SOLO_ROUND_PLACEHOLDER`). Thirteen
+ * with the test room's aim trainer (2026-12-11): `trainerTopUp`, its unlimited ammo, is the solo room's only
+ * (`AIM_TRAINER_AMMO_ADAPTATION`).
  */
 
 const ROOM = readFileSync(resolve(import.meta.dirname, '../src/room.ts'), 'utf8').split(/\r?\n/);
@@ -34,6 +36,7 @@ function branches(): { line: number; text: string; cited: string }[] {
 
 /** The branches in file order: what each is, and the row it cites (null: none -- the one P33 reported). */
 const EXPECTED: { what: RegExp; row: string | null }[] = [
+  { what: /if \(!this\.opts\.solo \|\| !p\?\.alive\) return false;/, row: 'AIM_TRAINER_AMMO_ADAPTATION' },   // trainerTopUp: the aim trainer's unlimited ammo
   { what: /this\.lobby\.join\(id, ev\.name/, row: 'SOLO_ROUND_PLACEHOLDER' },     // hello: the solo seat's side
   { what: /this\.lobby\.join\(id, name/, row: 'SOLO_ROUND_PLACEHOLDER' },         // replace: the same
   // SEAT_CLAIM_ADAPTATION (PR #941): a held seat taken at once on an empty side -- not in the solo room, which never abandons
@@ -50,9 +53,9 @@ const EXPECTED: { what: RegExp; row: string | null }[] = [
 ];
 
 describe("P33 (RS-0): every `this.opts.solo` branch of the room names its row", () => {
-  it('twelve branches, in file order, each the one listed', () => {
+  it('thirteen branches, in file order, each the one listed', () => {
     const found = branches();
-    expect(found.map((b) => b.line)).toHaveLength(12);
+    expect(found.map((b) => b.line)).toHaveLength(13);
     found.forEach((b, i) => expect(b.text, `line ${b.line}`).toMatch(EXPECTED[i]!.what));
   });
 

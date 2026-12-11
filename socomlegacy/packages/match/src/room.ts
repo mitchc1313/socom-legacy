@@ -4093,6 +4093,34 @@ export class Room {
   }
 
   /**
+   * AIM_TRAINER_AMMO_ADAPTATION (the test room's aim trainer, `viewer/src/aimTrainer`; a browser addition with no
+   * original): the magazine in each firearm of a living solo seat filled to its record's capacity, and the seat told by
+   * the room's own `kit` event with the pour's `filled` and `added` (PICKUP_POUR_READING's path, so the page adds the
+   * amount to its own count, exact with rounds in flight). Only a solo room takes it: the page's own offline room, where
+   * the trainer's "unlimited ammo" asks for it. Nothing of the game calls it, and no other room changes.
+   * True when a magazine was filled.
+   */
+  trainerTopUp(id: number): boolean {
+    const p = this.players.get(id);
+    // AIM_TRAINER_AMMO_ADAPTATION: the page's own offline room only; a match server's room refuses it
+    if (!this.opts.solo || !p?.alive) return false;
+    const filled: [number[], number[]] = [[], []], added: [number[], number[]] = [[], []];
+    for (const slot of [0, 1] as const) {
+      const ring = p.mags[slot], { slots, current } = ring.state();
+      const short = ring.capacity - (slots[current] ?? 0);
+      if (short <= 0) continue;
+      ring.refill();
+      filled[slot].push(current); added[slot].push(short);
+    }
+    if (!filled[0].length && !filled[1].length) return false;
+    this.send(id, {
+      type: 'kit', loadout: [...p.loadout], rounds: [p.mags[0].state().slots, p.mags[1].state().slots], filled, added,
+      ...(p.detonator ? { detonator: true as const } : {}),
+    });
+    return true;
+  }
+
+  /**
    * BOTPERSONA.R1: a trusted CPU appearance changes its model, never its assigned gamer tag. OT.R81 (BTL.R4): it is
    * presentation only -- the bot is hit on its type's volumes, as a human of that type (`volumesOf`).
    */
