@@ -14,6 +14,12 @@
  * its seat. In classic rules a corpse leaves its seat inside the kill itself, as the Forge's releases do: a side with
  * nobody seated is never eliminated in the solo room (SOLO_ROUND_PLACEHOLDER), so killing the last target never ends
  * the round. In respawn rules (no elimination) the body is left down a moment first.
+ *
+ * The player killed in a run (a duel's rounds, a fall): while a run is on, the room's elimination decides no round
+ * (`RoomOptions.trainerKeepsRound`, AIM_TRAINER_RESPAWN_ADAPTATION), and after `PLAYER_RESPAWN_TICKS` the trainer brings
+ * the player back where the range was set up, facing down it (`Room.trainerRespawn`, the rule spawner's own respawn: a
+ * new body, full health, the kit last chosen). The range is then set up again, its targets fresh. A run stopped while the
+ * player is down hands the round back to the game at once.
  */
 import type { Conn, Room } from '../../../match/src/room';
 import { reloadDelayOf } from '../firearms';
@@ -25,7 +31,7 @@ import { netRefills } from '../net/netRefill';
 import { Button, PROTOCOL_VERSION, TICK_HZ, type Command, type ServerEvent, type Team } from '../net/protocol';
 import { cameraLook, centreClaim, faceToward, type CameraBody } from '../net/shotCone';
 import {
-  chooseTargetPoint, DRILLS, newMotion, openingStance, RANGES, rightOf, stepMotion, yawToward,
+  chooseTargetPoint, DRILLS, MIN_TARGET_SEPARATION, newMotion, openingStance, RANGES, rightOf, stepMotion, targetCount, yawToward,
   type DrillId, type Motion, type RangeId, type Stance, type V3,
 } from './drills';
 
@@ -48,6 +54,8 @@ export const DUEL_GAP_TICKS = 30;
 export const DUEL_SPREAD_TICKS = 60;
 /** A duel target's aim error: its aim point is off the player's torso by up to this much, world units, redrawn each round. */
 export const DUEL_AIM_ERROR = 6;
+/** How long the player stays down when killed in a run before the trainer brings the player back at the range, ticks (3 s). */
+export const PLAYER_RESPAWN_TICKS = 3 * TICK_HZ;
 /** How often unlimited ammo tops the player's magazine up, ticks. */
 const TOP_UP_TICKS = 6;
 /** The eye heights a target must be seen at, above its feet: its chest and its head standing. */
@@ -59,6 +67,8 @@ export interface RangeSettings {
   /** The target side's ARMORY outfit (an index into the map's types for that side), or a random one per target. */
   outfit: number | 'random';
   unlimitedAmmo: boolean;
+  /** Targets up at once (`targetCount`: 1 to a side's 8); absent, the drill's own. */
+  targets?: number;
 }
 
 export interface RangeDeps {
@@ -108,6 +118,9 @@ export class TargetRange {
   private endsAt: number | null = null;
   private lastRoom: Room | null = null;
   private playerAlive = false;
+  /** The tick the player was killed in this run, while still down; null else. */
+  private downAt: number | null = null;
+  private killedCount = 0;
   private why: string | null = null;
   private busy = false;
   private readonly random: () => number;
@@ -128,6 +141,9 @@ export class TargetRange {
     this.lane = null;
     this.endsAt = null;
     this.why = null;
+    this.downAt = null;
+    this.killedCount = 0;
+    this.playerAlive = this.deps.room()?.player(TRAINEE_SEAT)?.alive === true;
   }
 
   /** End the run: every target leaves the room. */
@@ -137,6 +153,7 @@ export class TargetRange {
     this.lane = null;
     this.endsAt = null;
     this.why = null;
+    this.downAt = null;
   }
 
   /** Set the range up again where the player stands and looks now. */
@@ -151,6 +168,9 @@ export class TargetRange {
 
   isTarget(id: number): boolean { return this.sides.has(id); }
 
+  /** How many times the player was killed in this run. */
+  deaths(): number { return this.killedCount; }
+
   /** Seconds left in a timed run, or null. */
   timeLeft(): number | null {
     const room = this.deps.room();
@@ -158,7 +178,7 @@ export class TargetRange {
     return Math.max(0, (this.endsAt - room.tick) / TICK_HZ);
   }
 
-  /** Where the range is set up: the player's feet and look when it was; null before he has spawned. */
+  /** Where the range is set up: the player's feet and look when it was; null before the player has spawned. */
   laneOf(): { feet: V3; yaw: number } | null { return this.lane ? { feet: [...this.lane.feet], yaw: this.lane.yaw } : null; }
 
   /** Why no target stands, when the trainer knows; null when all is well. */
@@ -179,6 +199,7 @@ export class TargetRange {
   beforeRound(): void {
     this.clearTargets();
     this.lane = null;
+    this.downAt = null;
   }
 
   /** One room tick (the room's `beforeStep`). */
@@ -187,21 +208,28 @@ export class TargetRange {
     if (room !== this.lastRoom) {
       // A new room (a map load, a rules change): the old one's seats went with it.
       this.targets.clear(); this.sides.clear(); this.due = [];
-      this.lastRoom = room; this.lane = null; this.playerAlive = false;
+      this.lastRoom = room; this.lane = null; this.playerAlive = false; this.downAt = null;
     }
     if (!this.settings || !room) return;
     const drill = DRILLS[this.settings.drill];
     const now = room.tick;
     const me = room.player(TRAINEE_SEAT);
     const alive = me?.alive === true;
-    if (alive && !this.playerAlive && this.lane) { this.clearTargets(); this.lane = null; }   // a respawn: set up where he stands now
+    if (alive && !this.playerAlive && this.lane) { this.clearTargets(); this.lane = null; this.why = null; }   // a respawn: set up where the player stands now
+    if (me && !alive && this.playerAlive) { this.downAt = now; this.killedCount++; }                         // killed, no target to hear it
+    if (alive) this.downAt = null;
     this.playerAlive = alive;
-    if (!me || !alive) { if (!this.targets.size) this.why = 'Waiting for you to spawn.'; return; }
+    if (!me || !alive) {
+      if (me && this.downAt !== null && this.lane) this.bringBack(room, now, this.lane);
+      else if (!this.targets.size) this.why = 'Waiting for you to spawn.';
+      return;
+    }
 
+    const count = targetCount(this.settings.drill, this.settings.targets);
     if (!this.lane) {
       const b = bodyOf(me);
       this.lane = { feet: [b.feet[0]!, b.feet[1]!, b.feet[2]!], yaw: b.yaw };
-      this.due = Array.from({ length: drill.targets }, () => now);
+      this.due = Array.from({ length: count }, () => now);
       if (drill.seconds !== null && this.endsAt === null) this.endsAt = now + drill.seconds * TICK_HZ;
     }
     if (this.endsAt !== null && now >= this.endsAt) {
@@ -211,7 +239,7 @@ export class TargetRange {
     }
 
     this.vacateDead(room, now);
-    while (this.due.length && this.due[0]! <= now && this.targets.size < drill.targets) {
+    while (this.due.length && this.due[0]! <= now && this.targets.size < count) {
       if (!this.seat(room, me)) break;
       this.due.shift();
     }
@@ -219,7 +247,14 @@ export class TargetRange {
     if (this.settings.unlimitedAmmo && now % TOP_UP_TICKS === 0) room.trainerTopUp(TRAINEE_SEAT);
   }
 
-  /** The player's eye and the points of a target at `p` he must see. */
+  /** The player down in a run: after the pause, back where the range was set up, facing down it; until then, the wait said. */
+  private bringBack(room: Room, now: number, lane: { feet: V3; yaw: number }): void {
+    const left = this.downAt! + PLAYER_RESPAWN_TICKS - now;
+    if (left <= 0 && room.trainerRespawn(TRAINEE_SEAT, lane.feet, lane.yaw)) { this.downAt = null; return; }
+    this.why = `You were killed. Back at the range in ${Math.max(1, Math.ceil(left / TICK_HZ))} s.`;
+  }
+
+  /** The player's eye and the points of a target at `p` the player must see. */
   private visibleFrom(me: CameraBody, p: V3): boolean {
     const eye: V3 = [me.feet[0]!, me.feet[1]! + EYE_HEIGHT, me.feet[2]!];
     return SEEN_AT.every((h) => this.deps.sight(eye, [p[0], p[1] + h, p[2]]));
@@ -240,10 +275,17 @@ export class TargetRange {
       const s = room.player(t.id)?.sim.walker.state;
       return s ? [t.home, [s.x, s.y, s.z] as V3] : [t.home];
     });
-    const point = chooseTargetPoint({
-      candidates: this.deps.ground(lane.feet), lane, metres: RANGES[settings.range].metres, arcDeg: drill.arcDeg,
-      occupied, separation: drill.separation, visible: (p) => this.visibleFrom(body, p), random: this.random,
-    });
+    // The drill's own spacing first; eased to half, then to the least, when the band is too small for the count chosen.
+    const spacing = [...new Set([drill.separation, drill.separation / 2, 0].map((d) => Math.max(MIN_TARGET_SEPARATION, d)))];
+    const candidates = this.deps.ground(lane.feet);
+    let point: V3 | null = null;
+    for (const separation of spacing) {
+      point = chooseTargetPoint({
+        candidates, lane, metres: RANGES[settings.range].metres, arcDeg: drill.arcDeg,
+        occupied, separation, visible: (p) => this.visibleFrom(body, p), random: this.random,
+      });
+      if (point) break;
+    }
     if (!point) { this.why = 'No open ground in range ahead. Face open ground, or pick a shorter range.'; return false; }
     const id = this.freeSeat(room);
     if (id === null) return false;
@@ -272,17 +314,29 @@ export class TargetRange {
     return [r(), r() * 0.75, r()];
   }
 
-  /** A target's end of the room: it hears the room's frames only for its own kill. */
+  /** A target's end of the room: it hears the room's frames only for a kill -- its own, or the player's. */
   private connFor(id: number): Conn {
     return {
       send: (frame) => {
         if (typeof frame !== 'string' || !frame.includes('"kill"')) return;
         let ev: ServerEvent;
         try { ev = JSON.parse(frame) as ServerEvent; } catch { return; }
-        if (ev.type === 'kill' && ev.victim === id) this.killed(id);
+        if (ev.type !== 'kill') return;
+        if (ev.victim === id) this.killed(id);
+        else if (ev.victim === TRAINEE_SEAT) this.playerKilled();
       },
       close: () => {},
     };
+  }
+
+  /** The player killed in the run, told by the kill itself (each target hears it; the first counts). */
+  private playerKilled(): void {
+    const room = this.deps.room();
+    if (!room || !this.settings || !this.playerAlive) return;
+    this.playerAlive = false;
+    this.downAt = room.tick;
+    this.killedCount++;
+    if (this.lane) this.why = `You were killed. Back at the range in ${Math.ceil(PLAYER_RESPAWN_TICKS / TICK_HZ)} s.`;
   }
 
   /** A target died. Classic: its seat is freed now, inside the kill (see the header). Respawn: its body stays a moment. */

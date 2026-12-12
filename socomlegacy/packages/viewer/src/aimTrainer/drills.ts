@@ -27,7 +27,7 @@ export interface DrillSpec {
   name: string;
   /** One line for the panel. */
   blurb: string;
-  /** Targets up at once. A side holds 8 seats; the trainer never asks for more than 7. */
+  /** Targets up at once unless the player chooses another count (`targetCount`, 1 to `MAX_TARGETS`). */
   targets: number;
   /** Whether a target strafes, changes stance and peeks (`stepMotion`). */
   moves: boolean;
@@ -55,7 +55,7 @@ export const DRILLS: Readonly<Record<DrillId, DrillSpec>> = {
     targets: 3, moves: true, firesBack: false, seconds: null, arcDeg: 40, respawnTicks: [60, 90], tether: 40, separation: 60,
   },
   reaction: {
-    id: 'reaction', name: 'Reaction pop-ups', blurb: 'One target at a time, anywhere ahead. Kill as many as you can in 60 seconds.',
+    id: 'reaction', name: 'Reaction pop-ups', blurb: 'Targets pop up anywhere ahead, one at a time unless you choose more. Kill as many as you can in 60 seconds.',
     targets: 1, moves: false, firesBack: false, seconds: 60, arcDeg: 75, respawnTicks: [20, 60], tether: 0, separation: 0,
   },
   duel: {
@@ -64,6 +64,23 @@ export const DRILLS: Readonly<Record<DrillId, DrillSpec>> = {
   },
 };
 export const DRILL_ORDER: readonly DrillId[] = ['static', 'moving', 'reaction', 'duel'];
+
+/**
+ * The most targets a player may choose: a side's seats, the room's 8 a side (`../../../match/src/room` `teamSize`, the
+ * `Lobby`'s `TEAM_SIZE`), every one on the side the player is not on.
+ */
+export const MAX_TARGETS = 8;
+/**
+ * The least distance between two targets, world units (1.5 m): when the band ahead is too small for the drill's own
+ * spacing at the count chosen, the spacing is eased down to this, so bodies never stand in one another.
+ */
+export const MIN_TARGET_SEPARATION = 15;
+
+/** How many targets a drill keeps up: the count asked for, rounded and held to 1..`MAX_TARGETS`; none, the drill's own. */
+export function targetCount(drill: DrillId, asked?: number): number {
+  if (asked === undefined || !Number.isFinite(asked)) return DRILLS[drill].targets;
+  return Math.max(1, Math.min(MAX_TARGETS, Math.round(asked)));
+}
 
 export const RANGES: Readonly<Record<RangeId, { name: string; metres: [number, number] }>> = {
   close: { name: 'Close (5-15 m)', metres: [5, 15] },

@@ -6,7 +6,7 @@
  */
 import { PART } from '../net/damage';
 import { TICK_HZ, type CombatReport } from '../net/protocol';
-import type { DrillId, RangeId } from './drills';
+import { DRILLS, targetCount, type DrillId, type RangeId } from './drills';
 
 /** One round the player fired at the range. */
 export interface ShotOutcome {
@@ -115,7 +115,14 @@ export interface BestRecord {
 
 export type Bests = Record<string, BestRecord>;
 
-export const bestKey = (drill: DrillId, range: RangeId, weapon: string): string => `${drill}/${range}/${weapon}`;
+/** A drill as its bests are kept: its id, or with a count other than its own, `<id>-<count>` (`static-2`). */
+export function drillKey(drill: DrillId, targets?: number): string {
+  const n = targetCount(drill, targets);
+  return n === DRILLS[drill].targets ? drill : `${drill}-${n}`;
+}
+
+/** Where a best is kept: the drill (and its count, when not the drill's own), the distance and the gun. */
+export const bestKey = (drill: DrillId, range: RangeId, weapon: string, targets?: number): string => `${drillKey(drill, targets)}/${range}/${weapon}`;
 
 /** The better of `old` and a run, each number on its own; `improved` names the ones the run bettered. */
 export function mergeBest(old: BestRecord | undefined, run: Summary): { best: BestRecord; improved: string[] } {

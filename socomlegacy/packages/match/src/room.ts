@@ -281,6 +281,12 @@ export interface RoomOptions {
   /** Authored bot extension (FBA): trusted controller work before the ordinary tick/round spawn. */
   beforeStep?: () => void;
   beforeRoundStart?: (newMatch: boolean) => void;
+  /**
+   * AIM_TRAINER_RESPAWN_ADAPTATION (the test room's aim trainer, `viewer/src/aimTrainer`; a browser addition with no
+   * original): while it answers true, an elimination decides no round of the solo room -- the trainer brings its player
+   * back itself (`trainerRespawn`). A solo room's only; absent, or false, every round is decided as the game decides it.
+   */
+  trainerKeepsRound?: () => boolean;
   /** Extra queued human places reserved only for replacing current bots; spectators retain their own limit. */
   botReplacementSlots?: () => Partial<Record<Team, number>>;
   /** Server-owned bot lobby adaptation: choose a fresh human's side at the actual hello, not ticket admission. */
@@ -4090,6 +4096,22 @@ export class Room {
     const hits = out.hits.map((x) => ({ part: x.part, damage: x.damage * scale }));
     for (const x of hits) if (applyHit(h, x.part, x.damage, piercing)) died = true;
     return { ...out, hits, died, knock: scale === 0 ? null : out.knock };
+  }
+
+  /**
+   * AIM_TRAINER_RESPAWN_ADAPTATION (the test room's aim trainer, `viewer/src/aimTrainer`; a browser addition with no
+   * original): a dead seat of the solo room back at `at`, facing `yaw`, through `spawn` as the rule spawner's respawn
+   * (`ruleView`'s `respawn`) -- a new body, full health, the kit its weapon select last chose -- and every page told by
+   * the room's own `spawn`. The same checks as that respawn: the round is in play and no rule put the seat out. Only a
+   * solo room takes it, while the trainer's run keeps the round (`trainerKeepsRound`); nothing of the game calls it.
+   * True when the seat is alive again.
+   */
+  trainerRespawn(id: number, at: V3, yaw: number): boolean {
+    const p = this.players.get(id);
+    // AIM_TRAINER_RESPAWN_ADAPTATION: the page's own offline room only; a match server's room refuses it
+    if (!this.opts.solo || !p || p.alive || !this.inRound() || this.ruleOut.has(id)) return false;
+    this.spawn(p, 'respawn', { at, yaw });
+    return p.alive;
   }
 
   /**
@@ -12459,8 +12481,10 @@ export class Room {
       // ESCORT (PR #331 F3): EndRescue stops `start` at an extraction (MP52 @4528, MP53 @4560, MP82 @4300) -- no
       // elimination decides the round after it; `hostages_rescued` does (`ExtractionAuthority.startStopped`).
       const watching = since >= watch * TICK_HZ && !this.extraction?.startStopped();
+      // AIM_TRAINER_RESPAWN_ADAPTATION: a trainer's run keeps the solo round while its player is down (`trainerKeepsRound`)
+      const trainerKeeps = this.opts.solo === true && this.opts.trainerKeepsRound?.() === true;
       // solo: a side with nobody on it is never eliminated (SOLO_ROUND_PLACEHOLDER; `eliminationWinner`'s `seated`)
-      const winner = watching ? eliminationWinner(this.living(), this.opts.solo ? this.seated() : undefined) : null;
+      const winner = watching && !trainerKeeps ? eliminationWinner(this.living(), this.opts.solo ? this.seated() : undefined) : null;
       if (winner) {
         // `mp_score00` / `mp_score08` += 1 and `mp_winner` at once, `mission_timer` stopped, the two lines posted.
         this.wins[winner]++;

@@ -41,28 +41,44 @@ What is the trainer's own (`AIM_TRAINER_ADAPTATION`):
 
 In classic rules a killed target leaves its seat inside the kill itself, as the Forge's releases do. A side with nobody
 seated is never eliminated in the solo room (`SOLO_ROUND_PLACEHOLDER`), so killing the last target does not end the
-round. In respawn rules (no elimination) the body is left down for 1.5 s first. A round that ends on its clock, or the
-player's death in a classic duel, starts the next round as usual, and a respawn under respawn rules puts the player
-somewhere new: either way the range is set up again where the player then stands.
+round. In respawn rules (no elimination) the body is left down for 1.5 s first. A round that ends on its clock starts
+the next round as usual, and the range is set up again where the player then stands.
+
+### The player killed in a run
+
+While a run is on, an elimination decides no round of the solo room (`RoomOptions.trainerKeepsRound`,
+AIM_TRAINER_RESPAWN_ADAPTATION; read by a solo room only). The player stays down 3 s, the HUD saying so, then the
+trainer brings the player back where the range was set up, facing down it (`Room.trainerRespawn`: `spawn` as the rule
+spawner's own respawn, a new body with full health and the kit last chosen, every page told by the room's `spawn`).
+The range is then set up again with fresh targets, so a duel restarts with its 1.5 s opening grace. Each death counts in
+the run's numbers (`Deaths`). The same holds under respawn rules, ahead of the game's own respawn press. A run stopped
+while the player is down hands the round back to the game: the player's side is eliminated as the game would decide.
 
 ### Unlimited ammo
 
 Off by default: reloading is part of practice. On, every 0.1 s the room tops up the magazine in each firearm of the
 player's seat to its record's capacity (`Room.trainerTopUp`, AIM_TRAINER_AMMO_ADAPTATION) and tells the page with the
 room's own `kit` event (`filled` and `added`, PICKUP_POUR_READING's path), so the page adds the amount to its own count,
-exact with rounds in flight. Only a solo room takes it; nothing of the game calls it. Its `this.opts.solo` guard is
-the room's thirteenth solo branch, named in P33's inventory (`packages/match/test/roomSoloBranches.test.ts`).
+exact with rounds in flight. Only a solo room takes it; nothing of the game calls it.
+
+The trainer's three `this.opts.solo` guards (`trainerTopUp`, `trainerRespawn`, and the elimination hold) are named in
+P33's inventory of the room's solo branches, fifteen with them (`packages/match/test/roomSoloBranches.test.ts`).
 
 ## The drills
 
-| drill | targets | what they do | runs |
+| drill | targets (default) | what they do | runs |
 |---|---|---|---|
 | Static range | 5 | stand, crouch or lie still (60 / 30 / 10 %) | until stopped |
 | Moving targets | 3 | strafe, stop, crouch, go prone and peek, within 4 m of their posts | until stopped |
-| Reaction pop-ups | 1 | appear one at a time anywhere in a 150-degree arc ahead, 0.3 to 1 s after each kill | 60 s, scored by kills |
+| Reaction pop-ups | 1 | appear anywhere in a 150-degree arc ahead, a new one 0.3 to 1 s after each kill | 60 s, scored by kills |
 | Duel | 2 | move like moving targets, turn on the player and fire | until stopped |
 
 Distances: close 5-15 m, medium 15-35 m, long 35-70 m, extreme 70-120 m, mixed 5-70 m.
+
+**Targets at once:** each drill keeps its own count (the table's default) until the player picks another, 1 to 8 (a
+side's 8 seats); the panel remembers one count per drill. When the band ahead is too small for the drill's spacing at
+that count, the spacing is eased to half, then to 1.5 m, so bodies never stand in one another. A run with a count other
+than the drill's own keeps its bests apart (`static-2/medium/<gun>`).
 
 **Targets wear:** a random outfit each, or one outfit of the map's four for the target side. Targets are always the
 other side from the player (the room refuses friendly fire), so to shoot SEALs you play as a Terrorist: the panel's
@@ -94,7 +110,7 @@ press-frame chord.
 - Offline test room only. A start in a networked match (online, a replay) is refused with
   `The aim trainer runs in the offline test room only. Leave the match first.`; the zombies' run stands the offline
   room down, and the trainer waits for it to come back.
-- Targets take seats 100 to 115; a side holds 8, and no drill asks for more than 7.
+- Targets take seats 100 to 115; a side holds 8, and a player can ask for at most 8.
 - Standing points come from the zombies' flood of reachable ground (`zombies/spawns` `ZombieSpawnMap`), 170 m around the
   player. Should the zombies' code leave the repository for a mod pack (CM-9), the trainer will need its own copy of
   that flood.
@@ -105,10 +121,13 @@ press-frame chord.
 hit feedback (`stats.test.ts`); the targets in a real room on a flat map built in memory, no disc (`range.test.ts`:
 seating, sides and outfits, kills freeing the seat without ending the round, respawn rules, a new round, moving
 targets held near their posts, reaction pop-ups and their clock, a duel's rounds accepted and hurting the player, the
-other drills never firing, unlimited ammo on and off); and the panel, overlay and key in jsdom (`mode.test.ts`). None
-needs the disc; the trainer has not yet been played on a disc map in a browser.
+other drills never firing, unlimited ammo on and off, the player killed and brought back at the range with the round
+played on, a run stopped while the player is down, the chosen target counts); and the panel, overlay and key in jsdom
+(`mode.test.ts`, seeded so its placements are the same each run). None needs the disc; the trainer has not yet been
+played on a disc map in a browser.
 
 ## Follow-ups
 
-Not in this pass: a respawn-on-demand to try a new gun at once; recoil and spray patterns drawn on a wall; target
-armour options; leaderboards beyond the device; a controller binding for the start key.
+Not in this pass: a respawn-on-demand to try a new gun at once (the respawn above is on death only); recoil and spray
+patterns drawn on a wall; target armour options; leaderboards beyond the device; a controller binding for the start
+key.

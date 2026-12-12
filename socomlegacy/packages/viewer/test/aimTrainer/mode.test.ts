@@ -7,8 +7,9 @@ import {
   AIM_TRAINER_IN_MATCH, AIM_TRAINER_KEY, AIM_TRAINER_SETTINGS_KEY, DEFAULT_CHOICES, installAimTrainer, mainWeapon, readChoices,
   type AimTrainer, type AimTrainerDeps,
 } from '../../src/aimTrainer/mode';
+import { DRILLS, MAX_TARGETS } from '../../src/aimTrainer/drills';
 import { BESTS_KEY } from '../../src/aimTrainer/stats';
-import { flat, flatGround, PLAYER, player } from './fixture';
+import { flat, flatGround, PLAYER, player, seeded } from './fixture';
 
 /**
  * The aim trainer's panel, overlay and key (`AIM_TRAINER_ADAPTATION`): the test room's offline room made with the
@@ -24,9 +25,24 @@ describe('the kept choices', () => {
   });
   it('keeps each valid field and drops each invalid one', () => {
     expect(readChoices(store(JSON.stringify({ drill: 'duel', range: 'long', outfit: 2, unlimitedAmmo: true, feedback: false }))))
-      .toEqual({ drill: 'duel', range: 'long', outfit: 2, unlimitedAmmo: true, feedback: false });
+      .toEqual({ drill: 'duel', range: 'long', outfit: 2, unlimitedAmmo: true, feedback: false, targets: DEFAULT_CHOICES.targets });
     expect(readChoices(store(JSON.stringify({ drill: 'snipe', range: 'far', outfit: -1, unlimitedAmmo: 'yes' }))))
       .toEqual(DEFAULT_CHOICES);
+  });
+});
+
+describe('the kept target counts', () => {
+  const store = (v: unknown) => ({ get: () => JSON.stringify(v) });
+  it('are each drill\'s own by default', () => {
+    expect(DEFAULT_CHOICES.targets).toEqual({ static: DRILLS.static.targets, moving: DRILLS.moving.targets, reaction: DRILLS.reaction.targets, duel: DRILLS.duel.targets });
+  });
+  it('keep a whole count from one to a side\'s eight, drill by drill, and drop the rest', () => {
+    expect(readChoices(store({ targets: { static: 8, moving: 99, reaction: 0, duel: 'x' } })).targets)
+      .toEqual({ static: 8, moving: DRILLS.moving.targets, reaction: DRILLS.reaction.targets, duel: DRILLS.duel.targets });
+    expect(readChoices(store({ targets: { static: 2.5, duel: 4 } })).targets)
+      .toEqual({ ...DEFAULT_CHOICES.targets, duel: 4 });
+    expect(readChoices(store({ targets: [3] })).targets).toEqual(DEFAULT_CHOICES.targets);
+    expect(MAX_TARGETS).toBe(8);
   });
 });
 
@@ -58,7 +74,7 @@ describe('the trainer in the test room', () => {
     const listeners = new Set<(ev: ServerEvent) => void>();
     const client = { on: (l: (ev: ServerEvent) => void) => { listeners.add(l); return () => listeners.delete(l); } };
     const deps: AimTrainerDeps = {
-      room: () => loop?.room ?? null, events: () => client, grid: () => null, ground: () => flatGround, sight: () => true,
+      room: () => loop?.room ?? null, events: () => client, grid: () => null, ground: () => flatGround, sight: () => true, random: seeded(3),
       outfits: () => ['seal_A_arc', 'seal_B_arc'], playerSide: () => 'seal', switchSide: vi.fn(), inMatch: () => false,
       settings: { get: (k) => store.get(k) ?? null, set: (k, v) => { store.set(k, v); } },
       ...o,
@@ -126,6 +142,55 @@ describe('the trainer in the test room', () => {
     expect(JSON.parse(store.get(AIM_TRAINER_SETTINGS_KEY)!).drill).toBe('reaction');
     expect(trainer!.range.current()?.drill).toBe('reaction');
     expect(text('.aim-blurb')).toMatch(/60 seconds/);
+  });
+
+  it('a count for each drill: the choice shown is the drill\'s own, kept, and the run seats that many', () => {
+    const { hands } = mount();
+    const count = document.querySelector<HTMLSelectElement>('#aim-count')!;
+    expect([...count.options].map((o) => o.value)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
+    expect(count.value).toBe(String(DRILLS.static.targets));
+    count.value = '2';
+    count.dispatchEvent(new Event('change'));
+    expect(JSON.parse(store.get(AIM_TRAINER_SETTINGS_KEY)!).targets.static).toBe(2);
+    const drill = document.querySelector<HTMLSelectElement>('#aim-drill')!;
+    drill.value = 'duel';
+    drill.dispatchEvent(new Event('change'));
+    expect(count.value).toBe(String(DRILLS.duel.targets));    // the duel's own
+    drill.value = 'static';
+    drill.dispatchEvent(new Event('change'));
+    expect(count.value).toBe('2');                            // the static range's, as chosen
+    press();
+    expect(trainer!.range.current()?.targets).toBe(2);
+    hands.tick(30);
+    expect(trainer!.range.list()).toHaveLength(2);
+    count.value = '4';
+    count.dispatchEvent(new Event('change'));                 // a change mid-run is a new run with it
+    expect(trainer!.range.current()?.targets).toBe(4);
+  });
+
+  it('a run with a count of its own keeps its bests apart from the drill\'s usual count', () => {
+    const { hands } = mount();
+    const count = document.querySelector<HTMLSelectElement>('#aim-count')!;
+    count.value = '1';
+    count.dispatchEvent(new Event('change'));
+    press();
+    hands.tick(30);
+    hands.kill(trainer!.range.list()[0]!.id);
+    press();
+    const keys = Object.keys(JSON.parse(store.get(BESTS_KEY) ?? '{}') as object);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^static-1\/medium\//);
+    expect(text('#aim-bests')).toMatch(/Your bests: Static range \(1 target\), Medium/);
+  });
+
+  it('keeps the round going while a run is on, and hands it back when the run stops', () => {
+    mount();
+    const keeps = trainer!.roomOptions().trainerKeepsRound!;
+    expect(keeps()).toBe(false);
+    press();
+    expect(keeps()).toBe(true);
+    press();
+    expect(keeps()).toBe(false);
   });
 
   it('the side switch stops the run and asks for the other side', () => {

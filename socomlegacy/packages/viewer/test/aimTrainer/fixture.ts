@@ -37,7 +37,7 @@ export function flat(): SimMap {
 export const flatGround: V3[] = [];
 for (let x = -900; x <= 900; x += 20) for (let z = -900; z <= 900; z += 20) flatGround.push([x, 0, z]);
 
-/** The player's hands on the room: a tick with his command, his feet, and a kill (the Forge release test's helper). */
+/** The player's hands on the room: a tick with the player's command, a seat's feet, and a kill (the Forge release test's helper). */
 export function player(loop: LoopbackMatch): { tick(n?: number): void; feet(id: number): V3; kill(target: number): void } {
   const room = loop.room;
   let look: { yaw: number; pitch: number } | null = null;

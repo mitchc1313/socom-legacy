@@ -13,7 +13,8 @@ import { DEDICATED_NEXT_MATCH_ADAPTATION, IDLE_KICK_ADAPTATION } from '../src/ro
  * has no row -- named here and reported by P33, not given one. Twelve since PR #941 (SEAT_CLAIM_ADAPTATION, 2026-11-25):
  * its two seat-hold branches leave the solo room out as `abandonIfSideEmpty` does (`SOLO_ROUND_PLACEHOLDER`). Thirteen
  * with the test room's aim trainer (2026-12-11): `trainerTopUp`, its unlimited ammo, is the solo room's only
- * (`AIM_TRAINER_AMMO_ADAPTATION`).
+ * (`AIM_TRAINER_AMMO_ADAPTATION`). Fifteen with its respawn (2026-12-12, `AIM_TRAINER_RESPAWN_ADAPTATION`):
+ * `trainerRespawn`, and the hold on the solo round's elimination while a run is on (`trainerKeepsRound`).
  */
 
 const ROOM = readFileSync(resolve(import.meta.dirname, '../src/room.ts'), 'utf8').split(/\r?\n/);
@@ -36,6 +37,7 @@ function branches(): { line: number; text: string; cited: string }[] {
 
 /** The branches in file order: what each is, and the row it cites (null: none -- the one P33 reported). */
 const EXPECTED: { what: RegExp; row: string | null }[] = [
+  { what: /if \(!this\.opts\.solo \|\| !p \|\| p\.alive \|\| !this\.inRound\(\)/, row: 'AIM_TRAINER_RESPAWN_ADAPTATION' },   // trainerRespawn: the aim trainer's respawn
   { what: /if \(!this\.opts\.solo \|\| !p\?\.alive\) return false;/, row: 'AIM_TRAINER_AMMO_ADAPTATION' },   // trainerTopUp: the aim trainer's unlimited ammo
   { what: /this\.lobby\.join\(id, ev\.name/, row: 'SOLO_ROUND_PLACEHOLDER' },     // hello: the solo seat's side
   { what: /this\.lobby\.join\(id, name/, row: 'SOLO_ROUND_PLACEHOLDER' },         // replace: the same
@@ -45,6 +47,7 @@ const EXPECTED: { what: RegExp; row: string | null }[] = [
   { what: /rules !== 'classic' \|\| this\.opts\.solo\) return;/, row: 'SOLO_ROUND_PLACEHOLDER' },   // abandonIfSideEmpty
   { what: /this\.idle\(now\)/, row: 'IDLE_KICK_ADAPTATION' },                     // no idle kick
   { what: /soloKit\?\.\(\)/, row: null },                                         // typeKit: the developer's `&kit=`
+  { what: /const trainerKeeps = this\.opts\.solo === true && this\.opts\.trainerKeepsRound/, row: 'AIM_TRAINER_RESPAWN_ADAPTATION' },   // the trainer's run keeps the round
   { what: /eliminationWinner\(this\.living\(\)/, row: 'SOLO_ROUND_PLACEHOLDER' }, // the empty side never eliminated
   { what: /phase !== 'waiting' \|\| this\.opts\.solo\) return false;/, row: 'SOLO_ROUND_PLACEHOLDER' },   // waitingWith
   { what: /launchCountdownS > 0/, row: 'SOLO_ROUND_PLACEHOLDER' },                // launchWaitS
@@ -53,9 +56,9 @@ const EXPECTED: { what: RegExp; row: string | null }[] = [
 ];
 
 describe("P33 (RS-0): every `this.opts.solo` branch of the room names its row", () => {
-  it('thirteen branches, in file order, each the one listed', () => {
+  it('fifteen branches, in file order, each the one listed', () => {
     const found = branches();
-    expect(found.map((b) => b.line)).toHaveLength(13);
+    expect(found.map((b) => b.line)).toHaveLength(15);
     found.forEach((b, i) => expect(b.text, `line ${b.line}`).toMatch(EXPECTED[i]!.what));
   });
 

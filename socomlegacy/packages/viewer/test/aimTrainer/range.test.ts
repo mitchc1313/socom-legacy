@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Conn } from '../../../match/src/room';
 import { LoopbackMatch, type LoopbackOptions } from '../../src/net/loopback';
 import { PROTOCOL_VERSION, TICK_HZ, type ServerEvent } from '../../src/net/protocol';
-import { DRILLS, RANGES, UNITS_PER_METRE, yawGap, yawToward, type V3 } from '../../src/aimTrainer/drills';
-import { isTargetSeat, TARGET_SEAT_BASE, TargetRange, type RangeSettings } from '../../src/aimTrainer/range';
+import { DRILLS, MAX_TARGETS, MIN_TARGET_SEPARATION, RANGES, UNITS_PER_METRE, yawGap, yawToward, type V3 } from '../../src/aimTrainer/drills';
+import { isTargetSeat, PLAYER_RESPAWN_TICKS, TARGET_SEAT_BASE, TargetRange, type RangeSettings } from '../../src/aimTrainer/range';
 import { flat, flatGround, PLAYER, player, seeded } from './fixture';
 
 /**
@@ -36,7 +36,7 @@ function rig(settings: RangeSettings, rules: 'classic' | 'respawn' = 'classic', 
   loop = new LoopbackMatch(flat(), null, {
     auto: false, launchCountdownS: 0, rules, respawnRules: rules === 'respawn',
     soloSide: (id) => range.sideOf(id) ?? (id === PLAYER ? 'seal' : undefined),
-    beforeStep: () => range.step(), beforeRoundStart: () => range.beforeRound(), ...extra,
+    beforeStep: () => range.step(), beforeRoundStart: () => range.beforeRound(), trainerKeepsRound: () => range.active, ...extra,
   });
   const room = loop.room;
   const hellos: Rig['hellos'] = [];
@@ -195,7 +195,7 @@ describe('reaction pop-ups', () => {
 });
 
 describe('the duel', () => {
-  it('its targets turn on the player and fire, and the room hurts him', () => {
+  it('its targets turn on the player and fire, and the room hurts the player', () => {
     const r = rig(settings({ drill: 'duel', range: 'close' }), 'classic', 5);
     const room = r.loop.room;
     const fired: number[] = [];
@@ -279,5 +279,136 @@ describe('the lane', () => {
     expect(loop.room.lobby.players().map((m) => m.id)).toEqual([PLAYER]);
     expect(range.status()).toMatch(/open ground/i);
     range.stop(); loop.stop();
+  });
+});
+
+describe('the player killed in a run', () => {
+  /** The round's first 16 s played with the range stopped (past every mode's elimination watch), then the drill started. */
+  const pastTheWatch = (r: Rig, o: Partial<RangeSettings>): void => {
+    r.range.stop();
+    r.tick(TICK_HZ * 16);
+    r.range.start(settings(o));
+    r.tick(TICK_HZ / 2);
+  };
+  /** One point left in every part (a test's shortcut: the trainer never writes health), so a duel target's hit kills. */
+  const weaken = (r: Rig): void => { r.loop.room.player(PLAYER)!.health.hp.fill(1); };
+  const untilDead = (r: Rig): void => {
+    for (let i = 0; i < TICK_HZ * 40 && r.loop.room.player(PLAYER)!.alive; i++) r.tick();
+    expect(r.loop.room.player(PLAYER)!.alive).toBe(false);
+  };
+
+  it('classic: the round plays on; after the pause the player is back where the range was set up, whole, and the range is set up again', () => {
+    const r = rig(settings({ drill: 'duel', range: 'close' }), 'classic', 5);
+    const room = r.loop.room;
+    pastTheWatch(r, { drill: 'duel', range: 'close' });
+    const lane = r.range.laneOf()!;
+    expect(r.targets()).toHaveLength(DRILLS.duel.targets);
+    weaken(r);
+    untilDead(r);
+    const heardAtDeath = r.heard.length, round = room.round;
+    expect(r.range.deaths()).toBe(1);
+    expect(r.range.status()).toMatch(/killed/i);
+    r.tick(PLAYER_RESPAWN_TICKS - 2);
+    expect(room.player(PLAYER)!.alive).toBe(false);          // the pause
+    expect(r.range.status()).toMatch(/killed/i);
+    r.tick(4);
+    const me = room.player(PLAYER)!;
+    expect(me.alive).toBe(true);
+    expect(room.round).toBe(round);
+    expect(room.roundRunning).toBe(true);
+    expect(r.heard.some((e) => e.type === 'eliminated')).toBe(false);
+    expect(r.heard.slice(heardAtDeath).some((e) => e.type === 'spawn' && e.id === PLAYER)).toBe(true);
+    const at = r.feet(PLAYER);
+    expect(Math.hypot(at[0] - lane.feet[0], at[2] - lane.feet[2])).toBeLessThan(2);
+    expect(yawGap(me.sim.walker.state.yaw, lane.yaw)).toBeLessThan(1);
+    expect(Math.min(...me.health.hp)).toBeGreaterThan(1);    // a new body's health
+    r.tick(TICK_HZ);
+    expect(r.range.status()).toBeNull();
+    expect(r.targets()).toHaveLength(DRILLS.duel.targets);   // the range set up again
+    expect(r.range.deaths()).toBe(1);
+  });
+
+  it('stopping the run while the player is down hands the round back to the game: that side is eliminated as the game would', () => {
+    const r = rig(settings({ drill: 'duel', range: 'close' }), 'classic', 5);
+    pastTheWatch(r, { drill: 'duel', range: 'close' });
+    weaken(r);
+    untilDead(r);
+    r.range.stop();
+    r.tick(TICK_HZ);
+    expect(r.heard.some((e) => e.type === 'eliminated')).toBe(true);
+    expect(r.loop.room.player(PLAYER)!.alive).toBe(false);
+  });
+
+  it('respawn rules: the trainer brings the player back at the range too, before the game\'s own respawn press', () => {
+    const r = rig(settings({ drill: 'duel', range: 'close' }), 'respawn', 5);
+    const room = r.loop.room;
+    r.tick(TICK_HZ);
+    const lane = r.range.laneOf()!;
+    weaken(r);
+    untilDead(r);
+    r.tick(PLAYER_RESPAWN_TICKS + 2);
+    expect(room.player(PLAYER)!.alive).toBe(true);
+    const at = r.feet(PLAYER);
+    expect(Math.hypot(at[0] - lane.feet[0], at[2] - lane.feet[2])).toBeLessThan(2);
+  });
+
+  it('a new run counts its own deaths', () => {
+    const r = rig(settings({ drill: 'duel', range: 'close' }), 'classic', 5);
+    pastTheWatch(r, { drill: 'duel', range: 'close' });
+    weaken(r);
+    untilDead(r);
+    expect(r.range.deaths()).toBe(1);
+    r.range.start(settings({ drill: 'duel', range: 'close' }));
+    expect(r.range.deaths()).toBe(0);
+  });
+});
+
+describe('the number of targets', () => {
+  const apart = (r: Rig, ids: number[]): number => {
+    let least = Infinity;
+    for (const a of ids) for (const b of ids) if (a < b) { const p = r.feet(a), q = r.feet(b); least = Math.min(least, Math.hypot(p[0] - q[0], p[2] - q[2])); }
+    return least;
+  };
+
+  it('the count chosen stands at once: a side\'s full eight at close range, apart, in the band and the arc', () => {
+    const r = rig(settings({ drill: 'static', range: 'close', targets: MAX_TARGETS }));
+    r.tick(30);
+    const ids = r.targets();
+    expect(ids).toHaveLength(MAX_TARGETS);
+    expect(r.range.status()).toBeNull();
+    expect(apart(r, ids)).toBeGreaterThanOrEqual(MIN_TARGET_SEPARATION - 1);
+    const me = r.feet(PLAYER), lane = r.range.laneOf()!, [lo, hi] = RANGES.close.metres;
+    for (const id of ids) {
+      const at = r.feet(id), metres = Math.hypot(at[0] - me[0], at[2] - me[2]) / UNITS_PER_METRE;
+      expect(metres).toBeGreaterThanOrEqual(lo - 1);
+      expect(metres).toBeLessThanOrEqual(hi + 1);
+      expect(yawGap(yawToward(me, at), lane.yaw)).toBeLessThanOrEqual(DRILLS.static.arcDeg + 2);
+    }
+  });
+
+  it('one; and the reaction drill with three up at once, each kill bringing the next', () => {
+    const one = rig(settings({ targets: 1 }));
+    one.tick(30);
+    expect(one.targets()).toHaveLength(1);
+    one.range.stop(); one.loop.stop(); open = null;
+    const r = rig(settings({ drill: 'reaction', range: 'close', targets: 3 }));
+    r.tick(30);
+    const first = r.targets();
+    expect(first).toHaveLength(3);
+    r.kill(first[0]!);
+    expect(r.targets()).toHaveLength(2);
+    r.tick(DRILLS.reaction.respawnTicks[1] + 2);
+    expect(r.targets()).toHaveLength(3);
+  });
+
+  it('without a choice, the drill\'s own; never more than a side\'s eight seats, never fewer than one', () => {
+    const counts: number[] = [];
+    for (const targets of [undefined, 20, 0]) {
+      const r = rig(settings({ drill: 'moving', range: 'medium', ...(targets === undefined ? {} : { targets }) }));
+      r.tick(30);
+      counts.push(r.targets().length);
+      r.range.stop(); r.loop.stop(); open = null;
+    }
+    expect(counts).toEqual([DRILLS.moving.targets, MAX_TARGETS, 1]);
   });
 });

@@ -113,6 +113,8 @@ describe('saved bests', () => {
 
   it('keys a best by drill, range and gun', () => {
     expect(bestKey('static', 'medium', 'M4A1')).toBe('static/medium/M4A1');
+    expect(bestKey('static', 'medium', 'M4A1', 5)).toBe('static/medium/M4A1');     // the drill's own count: the same key
+    expect(bestKey('duel', 'close', 'M4A1', 4)).toBe('duel-4/close/M4A1');         // another count: its own
   });
 
   it('a first run with enough shots is the best; a short run sets no accuracy', () => {

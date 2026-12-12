@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AIM_TRAINER_ADAPTATION, chooseTargetPoint, DRILL_ORDER, DRILLS, newMotion, openingStance, RANGE_ORDER, RANGES, stepMotion,
-  UNITS_PER_METRE, yawGap, yawToward, type Motion, type V3,
+  AIM_TRAINER_ADAPTATION, chooseTargetPoint, DRILL_ORDER, DRILLS, MAX_TARGETS, newMotion, openingStance, RANGE_ORDER, RANGES, stepMotion,
+  targetCount, UNITS_PER_METRE, yawGap, yawToward, type Motion, type V3,
 } from '../../src/aimTrainer/drills';
 
 /**
@@ -46,6 +46,22 @@ describe('the tables', () => {
     for (let i = 1; i < ordered.length; i++) expect(ordered[i]![0]).toBe(ordered[i - 1]![1]);
     expect(RANGES.mixed.metres[0]).toBe(RANGES.close.metres[0]);
     expect(UNITS_PER_METRE).toBe(10);
+  });
+});
+
+describe('how many targets', () => {
+  it('the drill\'s own without a choice; a choice held to one and a side\'s eight seats, a whole number', () => {
+    for (const d of DRILL_ORDER) expect(targetCount(d)).toBe(DRILLS[d].targets);
+    expect(MAX_TARGETS).toBe(8);
+    expect(targetCount('static', 3)).toBe(3);
+    expect(targetCount('static', 20)).toBe(MAX_TARGETS);
+    expect(targetCount('duel', 0)).toBe(1);
+    expect(targetCount('duel', -4)).toBe(1);
+    expect(targetCount('moving', 2.6)).toBe(3);
+    expect(targetCount('moving', Number.NaN)).toBe(DRILLS.moving.targets);
+  });
+  it('every drill\'s own count is one a player can choose', () => {
+    for (const d of DRILL_ORDER) { expect(DRILLS[d].targets).toBeGreaterThanOrEqual(1); expect(DRILLS[d].targets).toBeLessThanOrEqual(MAX_TARGETS); }
   });
 });
 
