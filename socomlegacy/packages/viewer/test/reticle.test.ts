@@ -772,7 +772,8 @@ describe('PAR-94 B3: pageSpawned -- no kit drawn under the offline ARMORY, none 
     const read = (f: string): string => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src', f), 'utf8');
     const main = read('main.ts'), mount = read('matchMount.ts');
     expect(main).toMatch(/const spawned = pageSpawned\(\{ room: net !== null, spawned: ownSpawned, armoryOpen: armory\.isOpen\(\) \}\);/);
-    expect(main).toMatch(/firearm\.showReticle\(created\.renderer, walking, tacMap\.isOpen\(\), scoreboard, spawned\);/);
+    // /testroom's grenade practice (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION): no reticle while its camera is away from the walker
+    expect(main).toMatch(/firearm\.showReticle\(created\.renderer, walking && practice\?\.holdsInput\(\) !== true, tacMap\.isOpen\(\), scoreboard, spawned\);/);
     expect(main).toMatch(/hud\.setVisible\(walking && spawned\);/);
     expect(main).toMatch(/respawned: \(\) => \{ ownSpawned = true;/);
     // PR #5 (crispy's import, 0ed80a521b): the third argument was `false` (no tactical map on the match); the match mounts

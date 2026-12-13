@@ -1901,9 +1901,7 @@ function padFrame(dt: number): void {
   document.body.classList.toggle('is-taunts-open', chat.owns || editorOwns || nativeSettings.isOpen());   // the page's chrome off the native editor (`./styles.css`)
   // The ARMORY (web sprint 5 S3): open, the pad is its; no button opens it (the owner's ruling, 2026-10-02).
   armoryPart.stick(polled, edges, playOn && !(start.owns || editorOwns || chat.owns));   // AM-2 (research 340 §2): the ARMORY's dialog takes the stick's flick, as the original's (read before the press: F2)
-  // Grenade practice's camera away from the thrower holds the game's input as a screen over the game does (its own keys,
-  // the mouse's turn and the pad's sticks drive the camera; the walker stays where the throw left it, facing the throw).
-  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));
+  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away: a screen over the game (`./grenadePractice/mode`)
   // Browser safeguard: no consumed button becomes a game press/release after close or round reset.
   input = exchangeInput.frame(input, menu);
   // WM-STICK (OT.R130, `./menuStick`): the Circle pop-up's guard leaves a moving player his stick -- the move pair on past
