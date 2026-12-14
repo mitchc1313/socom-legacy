@@ -945,6 +945,15 @@ export class Accuracy {
   private sampled: ConeSample | null = null;
 
   /**
+   * SPRAY_BOARD_ADAPTATION (`./aimTrainer/spray`; a browser addition, read-only: it changes nothing): the reticle as the
+   * round read it -- the frame's sampled size the cone used (`sampleCone`; the live size with none), the movement target
+   * the tick set, the stance and its floor `TargetMin` -- for the aim trainer's board.
+   */
+  aimAtRound(): { size: number; target: number; floor: number; stance: WeaponStanceName } {
+    return { size: this.sampled?.size ?? this.size, target: this.target, floor: this.weapon.stances[this.stance].targetMin, stance: this.stance };
+  }
+
+  /**
    * The reticle as the HUD draws it (`FUN_00216770`, `FUN_00215250`): its centre moved by the knock, in pixels (y
    * down), and the arms' push -- the size, halved in the third-person view (view state 0).
    */

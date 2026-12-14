@@ -9,7 +9,7 @@ export function practiceHint(phase: PracticePhase, follow: boolean): string {
   switch (phase) {
     case 'follow': return 'Following the grenade · Fire, Space or click: back to the thrower';
     case 'orbit': return 'Mouse, arrows or right stick: look around · Wheel, W/S or left stick: zoom · Fire, Space or click: throw again';
-    case 'aim': return follow ? 'Throw a grenade: the camera follows it · F4: leave practice' : 'Camera follow is off · F4: leave practice';
+    case 'aim': return follow ? 'Throw a grenade: the camera follows it · Training (F4): leave practice' : 'Camera follow is off · Training (F4): leave practice';
     default: return '';
   }
 }

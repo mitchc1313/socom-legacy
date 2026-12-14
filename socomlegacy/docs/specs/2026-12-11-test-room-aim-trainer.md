@@ -64,6 +64,53 @@ exact with rounds in flight. Only a solo room takes it; nothing of the game call
 The trainer's three `this.opts.solo` guards (`trainerTopUp`, `trainerRespawn`, and the elimination hold) are named in
 P33's inventory of the room's solo branches, fifteen with them (`packages/match/test/roomSoloBranches.test.ts`).
 
+### Unlimited grenades (2026-12-14)
+
+Off by default. On (the panel's *Unlimited grenades*, or *Grenades at the range* in the Training menu), the same 0.1 s
+top-up puts every throwable and charge slot of the player's seat back to full (`Room.trainerTopUp`'s `pouch`,
+AIM_TRAINER_GRENADES_ADAPTATION) and tells the page with the room's own `kit` event (its `equipment` rows, each with the
+amount `added`, the path a pickup uses), so the page's rings follow exactly. The firearms' magazines are only touched
+when unlimited ammo is on as well. It extends the existing guard, so P33's count of solo branches is unchanged.
+
+### Grenades at the range (2026-12-14)
+
+A fifth drill, **Grenade targets** (`grenades`): four still targets, standing, crouched or prone, seated in a group
+(each within 50 units of one already seated, `DrillSpec.cluster`), so one grenade can catch several. The room alone
+decides who a blast hurts. The trainer reads its blast reports (`grenades.ts` `blastOutcomeOf`: the player's
+`applied` blasts on targets) and groups them by the room's tick and the item, one group per detonation
+(`GrenadeTally`). The overlay's hit line names each detonation's take (`M67: 2 hit · 87 dmg · 1 kill`), the panel adds
+`Grenades: N went off on targets · ...`, and a run of grenades alone still ends with that line (bests stay the guns').
+A blast that hurt no one sends no report, so it is not counted.
+
+From the Training menu, *Grenades at the range* starts this drill with the pouch kept full and runs grenade practice
+**live** over it: its camera, paths and readout, but the offline room left up for the targets and the pouch the room's.
+Each throw's readout line then ends with what its blast did, or `no one hit` (`grenadePractice/session.ts`
+`blast`, joined to the throw by the room's tick, else the oldest throw still waiting; a throw with no report a second
+after it went off is a miss). Stopping the range stops live practice with it.
+
+### The spray board and practice tracers (2026-12-14)
+
+`SPRAY_BOARD_ADAPTATION`, on by default (*Spray board and tracers*). The original draws no board, and its own tracers
+(every fourth round of the guns that carry them, research 89 section 4) are left exactly as they are: this is drawn
+beside them, only while a run is on with the option chosen.
+
+- **The board** (left of the view): each round the page fires, placed in degrees right and up of the crosshair it was
+  fired on (the round's own bare look, `FireEvent.aim`, and its line from the eye), numbered in the string, coloured by
+  its place in it, filled when the room says it hit, a ring when it missed, dashed when it was fired before the
+  crosshair settled. A pause over 0.45 s or a change of gun starts a new string; the string before stays in grey; at
+  most 40 rounds are drawn. The board's edge fits the farthest round, in half degrees.
+- **The crosshair at the round** is read, never changed, through `Accuracy.aimAtRound()` (`accuracy.ts`): the frame's
+  sampled size the cone used (SWAPFIRE-CONE-ORDER's `sampleCone`), the movement target the tick set, the stance and its
+  floor (`TargetMin`). Settled: the size within 0.5 px of the floor. Moving or turning: the target more than 0.5 px over
+  the floor.
+- **Hits by how you fired** (the panel): the run's rounds counted by stance, still against moving, and settled against
+  early, with the room's verdict joined on by the round's command (`seq`), else the oldest round waiting. A refused
+  round is not counted; a round reported on two bodies counts once, a hit if either was.
+- **Practice tracers**: a line for every round (pellets too), from where it left to where it ended, pale gold for the
+  first of a string and redder by the twentieth, fading over 2 s; at most 64 lit. Stopping the run puts them out.
+
+Every number here (0.45 s, 40 rounds, 0.5 px, 2 s, 64) is the board's own choice, not the game's.
+
 ## The drills
 
 | drill | targets (default) | what they do | runs |
@@ -89,7 +136,7 @@ switch reloads the test room with `?side=terrorist` (TESTROOM-SIDE), keeping the
 Per run: shots, hits (accuracy), headshots (of hits), kills, the time from a target appearing to the first hit on it
 and to its kill, and the average kill distance, broken down by gun. A shotgun's pellets each count as a round.
 
-When a run ends (Stop, F4, a change of setting, a timed run's clock, a map load), its numbers are kept as bests on the
+When a run ends (Stop, a change of setting, a timed run's clock, a map load, another training mode started), its numbers are kept as bests on the
 device (`s2u.aimTrainer.bests`, the page's settings) by drill, distance and gun (the gun the run fired most):
 the best accuracy and headshot rate (from runs of at least 20 rounds), the most kills, and the fastest times. The
 panel shows the bests for the drill and distance chosen; the overlay says which a run bettered.
@@ -98,12 +145,12 @@ panel shows the bests for the drill and distance chosen; the overlay says which 
 
 1. `npm run dev`, open `/testroom`, choose your disc, load a map, and press **Play** for the offline match.
 2. Face open ground. In the side panel's **Aim trainer** section pick a drill, a distance, the targets' outfit and the
-   options, then press **Start (F4)** or the F4 key.
+   options, then press **Start**; or open **Training** (F4; on a pad hold Select and press Start; on a touch screen its
+   button) and choose *Target range* or *Grenades at the range*.
 3. Change guns with the ARMORY or the WEAPON EXCHANGE as in a match. **Re-centre here** sets the range up again where
-   you stand. F4 again stops and keeps your bests.
+   you stand. **Stop**, or the running entry in Training, stops and keeps your bests.
 
-F4 was free: F2 is the developer panel, F6 and F7 the zombies, F8 the playtest mark, F9 the overlay, F10 the
-press-frame chord.
+F4 is the Training menu's (`2026-12-14-test-room-training-menu.md`); the trainer has no key of its own.
 
 ## Boundaries
 
@@ -122,12 +169,14 @@ hit feedback (`stats.test.ts`); the targets in a real room on a flat map built i
 seating, sides and outfits, kills freeing the seat without ending the round, respawn rules, a new round, moving
 targets held near their posts, reaction pop-ups and their clock, a duel's rounds accepted and hurting the player, the
 other drills never firing, unlimited ammo on and off, the player killed and brought back at the range with the round
-played on, a run stopped while the player is down, the chosen target counts); and the panel, overlay and key in jsdom
-(`mode.test.ts`, seeded so its placements are the same each run). None needs the disc; the trainer has not yet been
-played on a disc map in a browser.
+played on, a run stopped while the player is down, the chosen target counts); and the panel and overlay in jsdom
+(`mode.test.ts`, seeded so its placements are the same each run). 2026-12-14: unlimited grenades, the grenade drill's
+groups and a real M67's blast read back (`grenades.test.ts`); the spray board, its verdicts and buckets and the
+practice tracers (`spray.test.ts`); the board, tracers and grenade lines in the panel (`mode.test.ts`); the read-only
+`aimAtRound` (`test/accuracy.test.ts`). None needs the disc; the trainer has not yet been played on a disc map in a
+browser, and the board and tracers have not been seen rendered.
 
 ## Follow-ups
 
-Not in this pass: a respawn-on-demand to try a new gun at once (the respawn above is on death only); recoil and spray
-patterns drawn on a wall; target armour options; leaderboards beyond the device; a controller binding for the start
-key.
+Not in this pass: a respawn-on-demand to try a new gun at once (the respawn above is on death only); target armour
+options; leaderboards beyond the device.

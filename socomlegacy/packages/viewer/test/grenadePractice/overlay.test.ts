@@ -8,7 +8,7 @@ import type { PracticeThrow } from '../../src/grenadePractice/session';
 
 const throwOf = (over: Partial<PracticeThrow>): PracticeThrow => ({
   item: 'M67', power: 0.6, from: [0, 10, 0], path: [[0, 10, 0], [5, 14, -10], [10, 12, -20], [12, 0, -30]], seconds: 2.5,
-  bounces: 1, distance: 32, detonation: 'blast', radius: 150, blast: [12, 0, -30], done: true, ...over,
+  bounces: 1, distance: 32, detonation: 'blast', radius: 150, blast: [12, 0, -30], done: true, take: null, missed: false, ...over,
 });
 
 function source(trails: PracticeThrow[]) {

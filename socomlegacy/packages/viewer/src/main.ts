@@ -36,6 +36,8 @@ import { installZombies } from './zombies/mode';
 import { ZombieDeath } from './zombies/death';
 import { installAimTrainer } from './aimTrainer/mode';
 import { installGrenadePractice, type GrenadePractice } from './grenadePractice/mode';
+import { installTrainingMenu } from './training/menu';
+import { trainingModes } from './training/modes';
 import { OfflineHold } from './testroomOfflineHold';
 import { createRenderer, PS2_FRAME, type Backend, type Presentation } from './renderer';
 import type { LinkLog } from './linkLog';
@@ -57,7 +59,7 @@ import { bareWorldPieceWarnings, formatWorldPieceList, worldPieceLoadRequest, wo
 import { createWorldSwap } from './worldSwap';
 import { reportDecodeFailure, wireWorkerFailure } from './decodeFailure';
 import { spreadAcrossFrames, type Spread } from './scheduler';
-import { wantsTouchControls } from './touch';
+import { touchDevice, wantsTouchControls } from './touch';
 import { groundGrid, probeLiftOf, WalkMode } from './walk';
 import { flinchPose, RemotePlayers } from './remotePlayers';
 import type { PlayClips } from './play';
@@ -1452,7 +1454,7 @@ const zombies = zombieDeath && installZombies({
   scene, fire,
   inMatch: () => net !== null && solo === null,     // ask 2, OT.R70: a networked match (online, replay) -- every match the page holds is `net`
   offline: offlineHold.lease(),
-  start: () => { practice?.stop(); },               // a zombies run ends grenade practice (the hold keeps the room down under the run)
+  start: () => { practice?.stop(); aimTrainer?.stop(); },   // a zombies run ends grenade practice and the range (the hold keeps the room down under the run)
   archive: () => loaded?.archive ?? null,
   ready: () => loaded?.archive === 'MP72' && walk.mode() === 'walk' && play.animStats() !== null,
   grid: () => walk.grid(),
@@ -1492,6 +1494,10 @@ const aimTrainer = REPLAY_WORLD ? null : installAimTrainer({
   },
   inMatch: () => net !== null && solo === null,     // OT.R70's line, as the zombies': every networked match the page holds is `net`
   settings: pageSettings,
+  // A run lets the modes that stand the offline room down go first: zombies, grenade practice on its own (live practice is its partner).
+  yieldOthers: () => { if (zombies && zombies.stats().phase !== 'idle') zombies.reset(); if (practice?.session.live() !== true) practice?.stop(); },
+  // SPRAY_BOARD_ADAPTATION (`./aimTrainer/spray`): the page's own rounds and the crosshair as each read it -- read only.
+  fire: () => fire, aimState: () => accuracy.aimAtRound(), scene: () => scene,
 });
 // Grenade practice (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION): as zombies, every build's test room, never in a match or a
 // replay frame. The throw, the flight and the blast are the page's grenade core's; practice keeps the pouch full, holds
@@ -1500,7 +1506,10 @@ practice = REPLAY_WORLD ? null : installGrenadePractice({
   scene, canvas, grenade,
   inMatch: () => net !== null && solo === null,     // as zombies': a networked match (online, replay) owns the page
   offline: offlineHold.lease(),
-  yieldOthers: () => { if (zombies && zombies.stats().phase !== 'idle') zombies.reset(); },   // practice ends a zombies run
+  yieldOthers: () => {                               // practice ends a zombies run, and a range run unless live over it (grenades at the range)
+    if (zombies && zombies.stats().phase !== 'idle') zombies.reset();
+    if (practice?.session.live() !== true) aimTrainer?.stop();
+  },
   ready: () => walk.mode() === 'walk' && !walk.isDead(),
   grid: () => walk.grid(),
   eye: () => [fly.camera.position.x, fly.camera.position.y, fly.camera.position.z],
@@ -1508,7 +1517,19 @@ practice = REPLAY_WORLD ? null : installGrenadePractice({
   release: () => { grenade.cancelMenuHold(); fire.release(); },
   metresPerUnit: () => (loaded && loaded.metersPerUnit > 0 ? loaded.metersPerUnit : null),
   pad: () => padMerged,
+  screenOpen: () => training?.isOpen() === true,     // the Training menu open over the orbit: the keys are the menu's
   devtools: DEV.tools,
+});
+// AIM_TRAINER_GRENADES_ADAPTATION: grenades at the range -- each target the room's blast hurt, told to practice's throw line.
+aimTrainer?.onBlast((o) => { practice?.session.blast(o); });
+/**
+ * The test room's Training menu (`./training/menu`, TRAINING_ADAPTATION): a browser addition with no original. F4, Select
+ * held then Start on a pad, a button on a touch screen: the target range, grenade practice, the two together, zombies --
+ * one at a time. Never in a replay frame; each mode still refuses a networked match itself.
+ */
+const training = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({
+  modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, archive: () => loaded?.archive ?? null }),
+  touch: touchDevice,
 });
 /** The name the player set (`s2u.mp.name`), or '' for the server's guest name (W3.R12). */
 function playerName(): string {
@@ -1913,6 +1934,8 @@ function padFrame(dt: number): void {
   const editorOwns = tauntDev?.frame(performance.now(), down) ?? false;
   nativeSettings.frame(performance.now(), down, polled, touch.pad);
   setBrightness(brightnessOfVars(pageOptions?.uiVars ?? cardReads.tuners()));   // Reuse the landed shared effect for the live Options manager.
+  const trainingOwns = training?.pad(down) === true;   // TRAINING_ADAPTATION: Select held then Start opens the Training menu (`./training/menu`)
+  if (trainingOwns) down.clear();                      // open, the pad is its: the START menu and the game see no button
   const start = startMenu.pad(down, input, dt);        // MATCH-01: the START menu first; up, the pad is its own
   if (matchAbort.frame(dt)) { net?.close(); for (const line of abortLines(false)) hud.postMessage(line); }
   const chat = taunts.pad(start.held, start.input);
@@ -1921,7 +1944,7 @@ function padFrame(dt: number): void {
   document.body.classList.toggle('is-taunts-open', chat.owns || editorOwns || nativeSettings.isOpen());   // the page's chrome off the native editor (`./styles.css`)
   // The ARMORY (web sprint 5 S3): open, the pad is its; no button opens it (the owner's ruling, 2026-10-02).
   armoryPart.stick(polled, edges, playOn && !(start.owns || editorOwns || chat.owns));   // AM-2 (research 340 §2): the ARMORY's dialog takes the stick's flick, as the original's (read before the press: F2)
-  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away: a screen over the game (`./grenadePractice/mode`)
+  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || trainingOwns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away and the Training menu open: screens over the game
   // Browser safeguard: no consumed button becomes a game press/release after close or round reset.
   input = exchangeInput.frame(input, menu);
   // WM-STICK (OT.R130, `./menuStick`): the Circle pop-up's guard leaves a moving player his stick -- the move pair on past
@@ -2416,6 +2439,7 @@ async function boot(): Promise<void> {
       solo?.drain(performance.now());      // research 209 §18: the room's due ticks, and their detonate, before the page's fuse decides
       created.setGlow(throws.frame(dt, frameTime.real()));   // the throws, the launcher, the flashbang's wash and its glow (`./matchThrow`; PAR-34: the timed rules in real time)
       if (throws.grenade.flashInAir()) created.promoteGlow?.();   // WM-17 (LATER 772): a flashbang in the air -- the drawn bodies' glow compiles first
+      if (practice?.session.live() && aimTrainer?.range.active !== true) practice?.stop();   // grenades at the range: the range stopped, practice with it
       practice?.frame(dt);            // grenade practice: after the grenades' step, the pouch topped up and its camera placed for the draw
       view?.frame(fly.camera, dt, firearm.renderView());   // the flares turn, the LODs pick, the oceans scroll -- before the draw (PF-29: the zoom's view; PV-7b: the watched player's while the view is drawn)
       if (rehearsal) {                 // #21: the walk's first draws, before this frame's render clears over them

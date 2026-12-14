@@ -74,7 +74,7 @@ import { ExtractionAuthority, HOSTAGE_ID_BASE, PENALTY_MINUTE_READING, rescuedRe
 import { SEAL_TEAM_MASK, TERRORIST_TEAM_MASK } from './hostageAi';
 import { dangerKind, HOSTAGE_FLEE_RADIUS_READING, type Danger } from './hostageDanger';
 import { crosshairPick, pickSurfaces, ORDER_PICK_REACH_READING, type PickBody } from './hostageOrders';
-import type { CombatReport, DecidedWire, JoinResultWire, JoinWire, MatchStats, TurretMags, TurretWireYaw } from '../../viewer/src/net/protocol';
+import type { CombatReport, DecidedWire, JoinResultWire, JoinWire, KitEquipmentWire, MatchStats, TurretMags, TurretWireYaw } from '../../viewer/src/net/protocol';
 import { SEAT_HOLD_MS_ADAPTATION } from '../../viewer/src/net/protocol';
 import type { ShotLedgerFields } from '../../viewer/src/net/protocol';
 import { lineBodyDistance, shotLedgerFields } from '../../viewer/src/net/shotLedger';   // SHOT-LEDGER, an adaptation: a playtest instrument (B-16; it never changes the game)
@@ -4120,24 +4120,41 @@ export class Room {
    * the room's own `kit` event with the pour's `filled` and `added` (PICKUP_POUR_READING's path, so the page adds the
    * amount to its own count, exact with rounds in flight). Only a solo room takes it: the page's own offline room, where
    * the trainer's "unlimited ammo" asks for it. Nothing of the game calls it, and no other room changes.
-   * True when a magazine was filled.
+   *
+   * AIM_TRAINER_GRENADES_ADAPTATION (`what.pouch`; the trainer's "grenades at the range", a browser addition with no
+   * original): with it, every throwable and charge slot's ring filled whole too (`EquipmentSlots.fill`), each slot that
+   * changed told in the same `kit` event's `equipment` with its `added` -- the walk-over take's path (LATER 1129,
+   * `worldDrops` `equipmentTold`), so the page adds the amount to its own ring, exact with a throw it spent ahead of the
+   * room. `what.firearms` false leaves the magazines alone. True when anything was filled.
    */
-  trainerTopUp(id: number): boolean {
+  trainerTopUp(id: number, what: { firearms?: boolean; pouch?: boolean } = { firearms: true }): boolean {
     const p = this.players.get(id);
     // AIM_TRAINER_AMMO_ADAPTATION: the page's own offline room only; a match server's room refuses it
     if (!this.opts.solo || !p?.alive) return false;
     const filled: [number[], number[]] = [[], []], added: [number[], number[]] = [[], []];
-    for (const slot of [0, 1] as const) {
-      const ring = p.mags[slot], { slots, current } = ring.state();
-      const short = ring.capacity - (slots[current] ?? 0);
-      if (short <= 0) continue;
-      ring.refill();
-      filled[slot].push(current); added[slot].push(short);
+    if (what.firearms !== false) {
+      for (const slot of [0, 1] as const) {
+        const ring = p.mags[slot], { slots, current } = ring.state();
+        const short = ring.capacity - (slots[current] ?? 0);
+        if (short <= 0) continue;
+        ring.refill();
+        filled[slot].push(current); added[slot].push(short);
+      }
     }
-    if (!filled[0].length && !filled[1].length) return false;
+    const equipment: KitEquipmentWire[] = [];
+    if (what.pouch) {
+      const before = p.equipmentSlots.state();
+      p.equipmentSlots.fill();
+      for (const a of p.equipmentSlots.state()) {
+        const b = before.find((x) => x.slot === a.slot && x.kind === a.kind);
+        const add = a.rounds.map((r, i) => r - (b?.rounds[i] ?? 0));
+        if (add.some((n) => n !== 0)) equipment.push({ slot: a.slot, kind: a.kind, rounds: [...a.rounds], current: a.current, added: add });
+      }
+    }
+    if (!filled[0].length && !filled[1].length && !equipment.length) return false;
     this.send(id, {
       type: 'kit', loadout: [...p.loadout], rounds: [p.mags[0].state().slots, p.mags[1].state().slots], filled, added,
-      ...(p.detonator ? { detonator: true as const } : {}),
+      ...(equipment.length ? { equipment } : {}), ...(p.detonator ? { detonator: true as const } : {}),
     });
     return true;
   }

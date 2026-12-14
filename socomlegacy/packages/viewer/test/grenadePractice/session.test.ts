@@ -186,3 +186,88 @@ it('stop lets go of everything and the next throw is not watched', () => {
   expect(placed.length).toBe(count);
   expect(session.holdsInput()).toBe(false);
 });
+
+// AIM_TRAINER_GRENADES_ADAPTATION: grenades at the range -- practice in the offline room with the trainer's targets. The
+// room stays up and keeps the pouch full itself (`Room.trainerTopUp`'s pouch); each blast's reports the room laid on a
+// target become the throw's take, read on its line.
+
+function liveRoom() {
+  let up = true, stops = 0;
+  const hold = new OfflineHold({ active: () => up, stop: () => { up = false; stops++; }, restore: () => { up = true; } });
+  return { lease: hold.lease(), up: () => up, stops: () => stops };
+}
+const take = (tick: number, target: number, damage: number, killed = false, weapon = 'M67') => ({ tick, weapon, target, damage, killed, metres: 3 });
+
+it('live: the offline room stays up, and the pouch is the room\'s to fill, not the page\'s', () => {
+  const room = liveRoom();
+  const { grenade, session, tick } = rig({ offline: room.lease });
+  session.setFollow(false);
+  expect(session.start({ live: true })).toBe(true);
+  expect(session.live()).toBe(true);
+  expect(room.up()).toBe(true);
+  expect(room.stops()).toBe(0);
+  const capacity = grenade.stats().left;
+  grenade.throwNow(0.5);
+  tick(0.2);
+  expect(grenade.stats().left).toBe(capacity - 1);   // the room's kit event puts it back, not practice
+  session.stop();
+  expect(room.up()).toBe(true);
+});
+
+it('alone (not live) it stands the room down as before, and a blast report is none of its business', () => {
+  const room = liveRoom();
+  const { grenade, session, tick } = rig({ offline: room.lease });
+  session.setFollow(false);
+  session.start();
+  expect(session.live()).toBe(false);
+  expect(room.up()).toBe(false);
+  grenade.throwNow(0.5);
+  tick(M67.fuse + 0.2);
+  session.blast(take(500, 101, 40, true));
+  expect(session.stats().last!.take).toBeNull();
+  session.stop();
+  expect(room.up()).toBe(true);
+});
+
+it('live: the reports of one blast become its throw\'s take -- the targets caught, the damage, the kills -- on its line', () => {
+  const { grenade, session, tick } = rig();
+  session.setFollow(false);
+  session.start({ live: true });
+  grenade.throwNow(0.6);
+  tick(M67.fuse + 0.1);
+  session.blast(take(500, 101, 40, true));
+  session.blast(take(500, 102, 20));
+  session.blast(take(500, 102, 5));                    // a second fragment on one target: still one target
+  const last = session.stats().last!;
+  expect(last.take).toEqual({ targets: 2, damage: 65, kills: 1 });
+  expect(throwReadout(last, 0.1)).toMatch(/· 2 hit · 65 dmg · 1 kill$/);
+});
+
+it('live: with two in the air, the first blast is the first throw\'s and the next the second\'s', () => {
+  const { grenade, session, tick } = rig();
+  session.setFollow(false);
+  session.start({ live: true });
+  grenade.throwNow(0.4);
+  tick(0.6);
+  grenade.throwNow(0.8);
+  tick(0.1);
+  session.blast(take(300, 101, 30));
+  session.blast(take(340, 102, 50, true));
+  const [a, b] = session.trails();
+  expect(a!.take).toEqual({ targets: 1, damage: 30, kills: 0 });
+  expect(b!.take).toEqual({ targets: 1, damage: 50, kills: 1 });
+});
+
+it('live: a throw that went off and caught no one reads so, once the room has had its moment to say otherwise', () => {
+  const { grenade, session, tick } = rig();
+  session.setFollow(false);
+  session.start({ live: true });
+  grenade.throwNow(0.6);
+  tick(M67.fuse + 0.1);
+  expect(throwReadout(session.stats().last!, 0.1)).not.toMatch(/no one hit/);
+  tick(1.2);
+  expect(session.stats().last!.missed).toBe(true);
+  expect(throwReadout(session.stats().last!, 0.1)).toMatch(/· no one hit$/);
+  session.blast(take(900, 101, 30));                  // a late report finds no throw still waiting: it is dropped
+  expect(session.stats().last!.take).toBeNull();
+});

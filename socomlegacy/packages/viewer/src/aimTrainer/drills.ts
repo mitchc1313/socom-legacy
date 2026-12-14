@@ -12,7 +12,7 @@
 export const AIM_TRAINER_ADAPTATION = 'the test room\'s aim trainer: a browser addition with no original -- targets are seats of the page\'s own offline room, hit by the room\'s own damage' as const;
 
 export type V3 = [number, number, number];
-export type DrillId = 'static' | 'moving' | 'reaction' | 'duel';
+export type DrillId = 'static' | 'moving' | 'reaction' | 'duel' | 'grenades';
 export type RangeId = 'close' | 'medium' | 'long' | 'extreme' | 'mixed';
 /** A stance as `../net/protocol` `STANCE_CODES` numbers it: 0 stand, 1 crouch, 2 prone. */
 export type Stance = 0 | 1 | 2;
@@ -43,6 +43,11 @@ export interface DrillSpec {
   tether: number;
   /** The least distance between two targets, world units. */
   separation: number;
+  /**
+   * AIM_TRAINER_GRENADES_ADAPTATION: a new target stands within this of a standing one (world units), so they stand in
+   * groups one grenade's blast can catch; absent, targets are only kept apart. The first of a group stands anywhere.
+   */
+  cluster?: number;
 }
 
 export const DRILLS: Readonly<Record<DrillId, DrillSpec>> = {
@@ -62,8 +67,13 @@ export const DRILLS: Readonly<Record<DrillId, DrillSpec>> = {
     id: 'duel', name: 'Duel', blurb: 'Targets move and shoot back. Win the fight.',
     targets: 2, moves: true, firesBack: true, seconds: null, arcDeg: 35, respawnTicks: [90, 150], tether: 30, separation: 60,
   },
+  grenades: {
+    id: 'grenades', name: 'Grenade targets',
+    blurb: 'Targets stand still in groups, close enough for one grenade to catch several. Grenades at the range (Training, F4) keeps your pouch full and shows what each throw did.',
+    targets: 4, moves: false, firesBack: false, seconds: null, arcDeg: 30, respawnTicks: [90, 150], tether: 0, separation: 20, cluster: 50,
+  },
 };
-export const DRILL_ORDER: readonly DrillId[] = ['static', 'moving', 'reaction', 'duel'];
+export const DRILL_ORDER: readonly DrillId[] = ['static', 'moving', 'reaction', 'duel', 'grenades'];
 
 /**
  * The most targets a player may choose: a side's seats, the room's 8 a side (`../../../match/src/room` `teamSize`, the
@@ -122,6 +132,9 @@ export interface PlaceAsk {
   separation: number;
   /** Whether the player would see a body at the point. */
   visible: (point: V3) => boolean;
+  /** AIM_TRAINER_GRENADES_ADAPTATION: with `within`, a point must stand within it of one of these (a group's members). */
+  near?: readonly V3[];
+  within?: number;
   random: () => number;
   /** How many points to try before giving up. */
   tries?: number;
@@ -145,16 +158,21 @@ export function chooseTargetPoint(ask: PlaceAsk): V3 | null {
     const swap = pool[j]!; pool[j] = pool[k]!; pool[k] = swap;
     const p = ask.candidates[swap]!;
     if (ask.occupied.some((o) => Math.hypot(o[0] - p[0], o[2] - p[2]) < ask.separation)) continue;
+    if (ask.near?.length && ask.within !== undefined && !ask.near.some((o) => Math.hypot(o[0] - p[0], o[2] - p[2]) <= ask.within!)) continue;
     if (!ask.visible(p)) continue;
     return [p[0], p[1], p[2]];
   }
   return null;
 }
 
-/** The stance a new target takes: a static one stands, crouches or lies prone (to practise each height); the others stand. */
+/**
+ * The stance a new target takes: a static one stands, crouches or lies prone (to practise each height); a grenade target
+ * too, more often low (a grenade is for the target a round cannot reach); the others stand.
+ */
 export function openingStance(drill: DrillId, random: () => number): Stance {
-  if (drill !== 'static') return 0;
+  if (drill !== 'static' && drill !== 'grenades') return 0;
   const r = random();
+  if (drill === 'grenades') return r < 0.5 ? 0 : r < 0.85 ? 1 : 2;
   return r < 0.6 ? 0 : r < 0.9 ? 1 : 2;
 }
 

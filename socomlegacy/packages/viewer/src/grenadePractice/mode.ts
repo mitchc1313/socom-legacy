@@ -1,19 +1,19 @@
 /**
  * Grenade practice for the test room (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION; product track, a browser adaptation with no
- * original). F4, or the panel's button, turns it on and off. On: the pouch stays full, each throw's camera follows the
+ * original). The Training menu (`../training/menu`, F4) or the panel's button turns it on and off. On: the pouch stays full, each throw's camera follows the
  * grenade and stays where it went off, turning all the way round, until Fire, Space, Enter or a click sends it back to
  * the thrower; each throw's path, its blast's reach and a line of what it did are drawn. Mounted by the test room alone
  * (`../main`), never in a match or a replay frame; the session (`./session`) holds what it does and what it leaves alone.
  *
  * The input it takes is the camera-away time's only (`PracticeSession.holdsInput`): the page then counts practice as a
  * screen over the game, so the walker and its camera take no key, stick or look, and the keys below are practice's and
- * reach nothing else. Aiming, every key is the game's (F4 aside).
+ * reach nothing else. Aiming, every key is the game's.
  */
 import type { Scene } from 'three';
 import { PRACTICE_CAMERA_ADAPTATION as CAM } from './camera';
 import { PracticeHud, practiceHint } from './hud';
 import { PracticeOverlay } from './overlay';
-import { PracticeSession, PRACTICE_KEY, throwReadout, type PracticeDeps } from './session';
+import { PracticeSession, throwReadout, type PracticeDeps } from './session';
 
 /** Keys that send the camera back to the thrower; that turn it (held); that zoom it (held, a notch a second each). */
 const BACK_KEYS = new Set(['Space', 'Enter', 'NumpadEnter']);
@@ -25,8 +25,10 @@ const ZOOM_HELD_PER_S = 4;
 /** A press that moves less than this (pixels) before its release is a click, not a drag. */
 const CLICK_SLOP_PX = 5;
 
-const STATUS_IDLE = `Grenade practice · ${PRACTICE_KEY} to start`;
-const STATUS_ON = `Grenade practice on · unlimited grenades · ${PRACTICE_KEY} to leave`;
+const STATUS_IDLE = 'Grenade practice · the button or Training (F4) to start';
+const STATUS_ON = 'Grenade practice on · unlimited grenades · the button or Training (F4) to leave';
+/** Live over the target range (`./session` `start({ live: true })`): the range's room keeps the pouch full. */
+const STATUS_LIVE = 'Grenade practice at the range · your pouch stays full · each throw says what it hit · Training (F4) to leave';
 
 export interface GrenadePracticeDeps extends PracticeDeps {
   scene: Scene;
@@ -34,12 +36,15 @@ export interface GrenadePracticeDeps extends PracticeDeps {
   canvas: HTMLElement;
   /** The pad as the page merged it this frame: the right stick turns, the left stick's y zooms, a fresh Fire goes back. */
   pad?: () => { fire: boolean; lookX: number; lookY: number; moveY: number };
+  /** A screen over practice is open (the Training menu, `../training/menu`): its keys are the screen's, not the orbit's. */
+  screenOpen?: () => boolean;
   devtools?: boolean;
 }
 
 export interface GrenadePractice {
   readonly session: PracticeSession;
-  start(): boolean;
+  /** On; `live` over the target range (the offline room left up). True, or why not (said in the panel too). */
+  start(o?: { live?: boolean }): true | string;
   stop(o?: { restore?: boolean }): void;
   toggle(): void;
   holdsInput(): boolean;
@@ -79,7 +84,7 @@ export function installGrenadePractice(deps: GrenadePracticeDeps): GrenadePracti
 
   const say = (s: string): void => { if (status.textContent !== s) status.textContent = s; };
   const showOn = (on: boolean): void => {
-    button.textContent = on ? `Stop grenade practice (${PRACTICE_KEY})` : `Grenade practice (${PRACTICE_KEY})`;
+    button.textContent = on ? 'Stop grenade practice' : 'Grenade practice';
     hud.show(on);
   };
   showOn(false);
@@ -92,10 +97,10 @@ export function installGrenadePractice(deps: GrenadePracticeDeps): GrenadePracti
   let drag: { id: number; x: number; y: number; moved: number } | null = null;
   let padFire = false, wasHolding = false;
 
-  const start = (): boolean => {
-    const r = session.start();
-    if (r !== true) { say(r); return false; }
-    say(STATUS_ON);
+  const start = (o: { live?: boolean } = {}): true | string => {
+    const r = session.start(o);
+    if (r !== true) { say(r); return r; }
+    say(session.live() ? STATUS_LIVE : STATUS_ON);
     showOn(true);
     return true;
   };
@@ -111,12 +116,7 @@ export function installGrenadePractice(deps: GrenadePracticeDeps): GrenadePracti
   const toggle = (): void => { if (session.phase() === 'off') start(); else stop(); };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
-    if (e.code === PRACTICE_KEY) {
-      e.preventDefault();
-      if (!e.repeat) toggle();
-      return;
-    }
+    if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || deps.screenOpen?.()) return;
     if (!session.holdsInput()) return;
     const back = BACK_KEYS.has(e.code), turn = TURN_KEYS.has(e.code);
     const zoom = ZOOM_IN_KEYS.has(e.code) ? -1 : ZOOM_OUT_KEYS.has(e.code) ? 1 : 0;

@@ -5,7 +5,7 @@ import { M67 } from '@s2u/scene';
 import { GrenadeCore } from '../../src/grenadeCore';
 import type { PlaySnapshot } from '../../src/walk';
 import { installGrenadePractice, type GrenadePracticeDeps } from '../../src/grenadePractice/mode';
-import { PRACTICE_KEY, PRACTICE_NEEDS_WALK } from '../../src/grenadePractice/session';
+import { PRACTICE_NEEDS_WALK } from '../../src/grenadePractice/session';
 
 // TEST_ROOM_GRENADE_PRACTICE_ADAPTATION: the mode as the test room mounts it -- its panel, its key, its readout and the
 // input it takes while the camera is away (and only then).
@@ -40,32 +40,38 @@ const key = (type: 'keydown' | 'keyup', code: string, target: EventTarget = docu
   return e;
 };
 
-it('mounts its panel in the test room\'s panel, and F4 starts and stops it', () => {
+it('mounts its panel in the test room\'s panel, and its button starts and stops it; F4 is the Training menu\'s', () => {
   const { practice } = mount();
   const button = document.querySelector<HTMLButtonElement>('#panel-body #grenade-practice-start')!;
-  expect(button.textContent).toContain(PRACTICE_KEY);
+  expect(button.textContent).toBe('Grenade practice');
   expect(document.querySelector('#grenade-practice-follow')).not.toBeNull();
-  key('keydown', PRACTICE_KEY);
-  expect(practice.session.phase()).toBe('aim');
-  expect(document.querySelector<HTMLElement>('#grenade-practice-hud')!.hidden).toBe(false);
-  key('keyup', PRACTICE_KEY);
-  key('keydown', PRACTICE_KEY);
-  expect(practice.session.phase()).toBe('off');
-  expect(document.querySelector<HTMLElement>('#grenade-practice-hud')!.hidden).toBe(true);
+  key('keydown', 'F4');
+  expect(practice.session.phase()).toBe('off');                // no key of its own (`../../src/training/menu`)
   button.click();
   expect(practice.session.phase()).toBe('aim');
+  expect(button.textContent).toBe('Stop grenade practice');
+  expect(document.querySelector('#grenade-practice-status')!.textContent).toMatch(/Training \(F4\)/);
+  expect(document.querySelector<HTMLElement>('#grenade-practice-hud')!.hidden).toBe(false);
+  button.click();
+  expect(practice.session.phase()).toBe('off');
+  expect(document.querySelector<HTMLElement>('#grenade-practice-hud')!.hidden).toBe(true);
 });
 
-it('says why it does not start, and ignores F4 typed into a field', () => {
+it('says why it does not start, and answers why to a caller', () => {
   const { practice } = mount({ ready: () => false });
-  key('keydown', PRACTICE_KEY);
+  document.querySelector<HTMLButtonElement>('#grenade-practice-start')!.click();
   expect(practice.session.phase()).toBe('off');
   expect(document.querySelector('#grenade-practice-status')!.textContent).toBe(PRACTICE_NEEDS_WALK);
-  const field = document.createElement('input');
-  document.body.append(field);
-  const other = mount();
-  key('keydown', PRACTICE_KEY, field);
-  expect(other.practice.session.phase()).toBe('off');
+  expect(practice.start()).toBe(PRACTICE_NEEDS_WALK);
+});
+
+it('live, over the target range: the room left up, and the panel says so', () => {
+  const { practice } = mount();
+  expect(practice.start({ live: true })).toBe(true);
+  expect(practice.session.live()).toBe(true);
+  expect(document.querySelector('#grenade-practice-status')!.textContent).toMatch(/at the range/);
+  practice.stop();
+  expect(practice.session.live()).toBe(false);
 });
 
 it('takes Space, the arrows, W/S and +/- only while the camera is away, and none of them reach the page then', () => {
@@ -90,6 +96,24 @@ it('takes Space, the arrows, W/S and +/- only while the camera is away, and none
   key('keydown', 'Space');
   expect(practice.session.phase()).toBe('aim');
   expect(seen).toEqual(['Space']);                       // none of the orbit's keys reached the page
+});
+
+it('takes none of its keys while a screen over it is open (the Training menu), so the screen gets them', () => {
+  let screen = false;
+  const { practice, toOrbit } = mount({ screenOpen: () => screen });
+  const seen: string[] = [];
+  const page = (e: KeyboardEvent) => { seen.push(e.code); };
+  window.addEventListener('keydown', page);
+  disposers.push(() => window.removeEventListener('keydown', page));
+  practice.start();
+  toOrbit();
+  screen = true;
+  key('keydown', 'Enter');
+  expect(practice.session.phase()).toBe('orbit');           // not sent back: the menu's Enter
+  expect(seen).toEqual(['Enter']);
+  screen = false;
+  key('keydown', 'Enter');
+  expect(practice.session.phase()).toBe('aim');
 });
 
 it('turns with a drag when the mouse is not captured, goes back on a click, and zooms with the wheel', () => {

@@ -67,6 +67,11 @@ export interface RangeSettings {
   /** The target side's ARMORY outfit (an index into the map's types for that side), or a random one per target. */
   outfit: number | 'random';
   unlimitedAmmo: boolean;
+  /**
+   * AIM_TRAINER_GRENADES_ADAPTATION: every throwable and charge put back as it is spent, by the room
+   * (`Room.trainerTopUp`'s `pouch`); absent or false, the pouch is the game's.
+   */
+  unlimitedGrenades?: boolean;
   /** Targets up at once (`targetCount`: 1 to a side's 8); absent, the drill's own. */
   targets?: number;
 }
@@ -244,7 +249,8 @@ export class TargetRange {
       this.due.shift();
     }
     for (const t of [...this.targets.values()]) this.drive(room, t, me, now);
-    if (this.settings.unlimitedAmmo && now % TOP_UP_TICKS === 0) room.trainerTopUp(TRAINEE_SEAT);
+    const pouch = this.settings.unlimitedGrenades === true;
+    if ((this.settings.unlimitedAmmo || pouch) && now % TOP_UP_TICKS === 0) room.trainerTopUp(TRAINEE_SEAT, { firearms: this.settings.unlimitedAmmo, pouch });
   }
 
   /** The player down in a run: after the pause, back where the range was set up, facing down it; until then, the wait said. */
@@ -278,12 +284,19 @@ export class TargetRange {
     // The drill's own spacing first; eased to half, then to the least, when the band is too small for the count chosen.
     const spacing = [...new Set([drill.separation, drill.separation / 2, 0].map((d) => Math.max(MIN_TARGET_SEPARATION, d)))];
     const candidates = this.deps.ground(lane.feet);
+    // AIM_TRAINER_GRENADES_ADAPTATION: a drill that groups its targets asks first for a point near a standing one; with no
+    // room there (or none standing yet), a point anywhere starts a new group.
+    const homes = [...this.targets.values()].map((t) => t.home);
+    const groups = drill.cluster !== undefined && homes.length ? [{ near: homes, within: drill.cluster }, {}] : [{}];
     let point: V3 | null = null;
-    for (const separation of spacing) {
-      point = chooseTargetPoint({
-        candidates, lane, metres: RANGES[settings.range].metres, arcDeg: drill.arcDeg,
-        occupied, separation, visible: (p) => this.visibleFrom(body, p), random: this.random,
-      });
+    for (const group of groups) {
+      for (const separation of spacing) {
+        point = chooseTargetPoint({
+          candidates, lane, metres: RANGES[settings.range].metres, arcDeg: drill.arcDeg,
+          occupied, separation, visible: (p) => this.visibleFrom(body, p), random: this.random, ...group,
+        });
+        if (point) break;
+      }
       if (point) break;
     }
     if (!point) { this.why = 'No open ground in range ahead. Face open ground, or pick a shorter range.'; return false; }

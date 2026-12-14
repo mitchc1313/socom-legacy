@@ -31,8 +31,9 @@ mounts it, and it is not mounted in a replay frame (`REPLAY_WORLD`). The front e
 
 ## How to use it
 
-Open `/testroom`, load a map and enter walk mode (Play). Then press **F4**, or the panel's **Grenade practice (F4)**
-button. F4 again, a map load or a room being made ends it.
+Open `/testroom`, load a map and enter walk mode (Play). Then open **Training** (F4; on a pad hold Select and press
+Start) and choose *Grenade practice*, or press the panel's **Grenade practice** button. The button again, the running
+entry in Training, a map load or a room being made ends it.
 
 | When | Input | Does |
 |---|---|---|
@@ -44,15 +45,22 @@ button. F4 again, a map load or a room being made ends it.
 While the camera is away from the thrower, practice holds the game's input the way a screen over the game does (the
 `menu` of `padFrame`). The walker takes no key, stick or look, the trigger press that sends the camera back fires
 nothing, and its release reaches nothing either. Practice's keys are taken in the window's capture phase and reach no
-other listener. While aiming, practice takes no input except F4.
+other listener. While aiming, practice takes no input.
 
-F4 was free. F2 is the developer panel, F6 and F7 are zombies, F8 is the playtest mark, F9 is the overlay and F10 is the
-press-frame chord. F3 and F5 belong to the browser. With `?devtools` the page also exposes `window.__grenadePractice`,
-with `start`, `stop`, `toggle`, `back`, `turn`, `zoom`, `setFollow` and `stats()`.
+2026-12-14: F4 moved to the Training menu (`2026-12-14-test-room-training-menu.md`), which the target range shared it
+with; practice has no key of its own. With `?devtools` the page also exposes `window.__grenadePractice`, with `start`,
+`stop`, `toggle`, `back`, `turn`, `zoom`, `setFollow` and `stats()`.
 
-It does not start in a match (`Grenade practice runs outside a match. Leave the match, then press F4.`), meaning a
-networked one: online or a replay. It does not start before walk mode either (`Grenade practice starts in walk mode.
-Press Play, then press F4.`). A room made while it is on ends it that frame.
+It does not start in a match (`Grenade practice runs outside a match. Leave the match, then open Training (F4).`),
+meaning a networked one: online or a replay. It does not start before walk mode either (`Grenade practice starts in
+walk mode. Press Play, then open Training (F4).`). A room made while it is on ends it that frame.
+
+### Live, over the target range (2026-12-14)
+
+`start({ live: true })`, which only the Training menu's *Grenades at the range* uses: practice leaves the offline room
+up (the range's targets are its seats) and does not fill the pouch itself; the room does
+(`2026-12-11-test-room-aim-trainer.md`, *Unlimited grenades*). Each throw's readout ends with what the room's blast
+did to the targets, or `no one hit`. Stopping the range stops it.
 
 ## The offline room, shared with zombies
 
@@ -60,7 +68,8 @@ The test room's own offline match (Play mode's loopback room) refuses a throw be
 down at its start, as zombies does. Both modes now read that room through one counted hold
 (`packages/viewer/src/testroomOfflineHold.ts`, `TEST_ROOM_OFFLINE_HOLD_ADAPTATION`). The first mode to start stands the
 room down, and the room comes back only when the last mode lets go, so neither brings it back under the other. Starting
-zombies ends practice, and starting practice resets a zombies run. A map load and every room made (`connectNet`) clear
+zombies ends practice and the target range, starting practice resets a zombies run and stops the range (unless live
+over it), and starting the range ends zombies and practice on its own. A map load and every room made (`connectNet`) clear
 the hold, because the load makes its own room. The lambdas zombies used to stand the room down and bring it back are
 the hold's, unchanged.
 
@@ -98,7 +107,8 @@ game's camera, the flight or the room.
 Unit tests only. No disc was present, so there was no rendered browser run and no capture.
 `test/grenadeOwnThrowWatch.test.ts`, `test/testroomOfflineHold.test.ts`, `test/grenadePractice/{camera,session,overlay,mode}.test.ts`
 (the last one under jsdom), and the text pins of the wiring in `test/grenadePractice/wiring.test.ts` and
-`test/zombies/wiring.test.ts`.
+`test/zombies/wiring.test.ts`. 2026-12-14: live mode's tests in `session.test.ts` and `mode.test.ts`; the menu's wiring
+in `test/training/wiring.test.ts`.
 
 ## Later
 

@@ -24,12 +24,13 @@ describe('the tables', () => {
     expect(AIM_TRAINER_ADAPTATION).toMatch(/browser/i);
   });
 
-  it('has the four drills, in order, with the shape each asks for', () => {
-    expect(DRILL_ORDER).toEqual(['static', 'moving', 'reaction', 'duel']);
+  it('has the five drills, in order, with the shape each asks for', () => {
+    expect(DRILL_ORDER).toEqual(['static', 'moving', 'reaction', 'duel', 'grenades']);
     expect(DRILLS.static).toMatchObject({ moves: false, firesBack: false, seconds: null });
     expect(DRILLS.moving).toMatchObject({ moves: true, firesBack: false, seconds: null });
     expect(DRILLS.reaction).toMatchObject({ targets: 1, firesBack: false, seconds: 60 });
     expect(DRILLS.duel).toMatchObject({ moves: true, firesBack: true, seconds: null });
+    expect(DRILLS.grenades).toMatchObject({ moves: false, firesBack: false, seconds: null });   // AIM_TRAINER_GRENADES_ADAPTATION
     for (const id of DRILL_ORDER) {
       const d = DRILLS[id];
       expect(d.id).toBe(id);
@@ -134,6 +135,14 @@ describe('a target\'s opening stance', () => {
     expect([...seen].sort()).toEqual([0, 1, 2]);
     for (const d of ['moving', 'reaction', 'duel'] as const) expect(openingStance(d, random)).toBe(0);
   });
+
+  it('a grenade target stands, crouches or lies prone too, more often low than a static one', () => {
+    const random = seeded(11);
+    const n = { static: [0, 0, 0], grenades: [0, 0, 0] };
+    for (let i = 0; i < 2000; i++) { n.static[openingStance('static', random)]!++; n.grenades[openingStance('grenades', random)]!++; }
+    expect(n.grenades.every((c) => c > 0)).toBe(true);
+    expect(n.grenades[0]!).toBeLessThan(n.static[0]!);
+  });
 });
 
 describe('how a moving target moves', () => {
@@ -170,6 +179,25 @@ describe('how a moving target moves', () => {
     for (let t = 0; t < 60 * 120; t++) {
       m = stepMotion(m, t, 0, 40, random);
       if (m.stance === 2) { expect(m.strafe).toBe(0); expect(m.lean).toBe(0); }
+    }
+  });
+});
+
+describe('a group\'s next target (AIM_TRAINER_GRENADES_ADAPTATION)', () => {
+  it('stands within the group\'s reach of one already standing, and still apart from it', () => {
+    const flatGround: V3[] = [];
+    for (let x = -600; x <= 600; x += 10) for (let z = -600; z <= 600; z += 10) flatGround.push([x, 0, z]);
+    const lane = { feet: [0, 0, 0] as V3, yaw: 0 };
+    const random = seeded(5);
+    const first: V3 = [0, 0, -200];
+    for (let i = 0; i < 40; i++) {
+      const p = chooseTargetPoint({
+        candidates: flatGround, lane, metres: [5, 35], arcDeg: 40, occupied: [first], separation: 20, near: [first], within: 50,
+        visible: () => true, random,
+      })!;
+      const d = Math.hypot(p[0] - first[0], p[2] - first[2]);
+      expect(d).toBeGreaterThanOrEqual(20);
+      expect(d).toBeLessThanOrEqual(50);
     }
   });
 });
