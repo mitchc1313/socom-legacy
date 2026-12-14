@@ -36,7 +36,7 @@ import { installZombies } from './zombies/mode';
 import { ZombieDeath } from './zombies/death';
 import { installAimTrainer } from './aimTrainer/mode';
 import { installGrenadePractice, type GrenadePractice } from './grenadePractice/mode';
-import { installTrainingMenu } from './training/menu';
+import { installTrainingMenu, type TrainingMenu } from './training/menu';
 import { trainingModes } from './training/modes';
 import { OfflineHold } from './testroomOfflineHold';
 import { createRenderer, PS2_FRAME, type Backend, type Presentation } from './renderer';
@@ -1517,7 +1517,7 @@ practice = REPLAY_WORLD ? null : installGrenadePractice({
   release: () => { grenade.cancelMenuHold(); fire.release(); },
   metresPerUnit: () => (loaded && loaded.metersPerUnit > 0 ? loaded.metersPerUnit : null),
   pad: () => padMerged,
-  screenOpen: () => training?.isOpen() === true,     // the Training menu open over the orbit: the keys are the menu's
+  screenOpen: (): boolean => training?.isOpen() === true,   // the Training menu open over the orbit: the keys are the menu's
   devtools: DEV.tools,
 });
 // AIM_TRAINER_GRENADES_ADAPTATION: grenades at the range -- each target the room's blast hurt, told to practice's throw line.
@@ -1527,7 +1527,7 @@ aimTrainer?.onBlast((o) => { practice?.session.blast(o); });
  * held then Start on a pad, a button on a touch screen: the target range, grenade practice, the two together, zombies --
  * one at a time. Never in a replay frame; each mode still refuses a networked match itself.
  */
-const training = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({
+const training: TrainingMenu | null = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({
   modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, archive: () => loaded?.archive ?? null }),
   touch: touchDevice,
 });

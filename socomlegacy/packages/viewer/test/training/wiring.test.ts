@@ -12,7 +12,7 @@ const at = (s: string): number => {
 const body = (head: string): string => { const i = at(head); return main.slice(i, main.indexOf('\n}\n', i)); };
 
 it('mounts the menu over the range and grenade practice, never in a replay frame', () => {
-  expect(main).toContain('const training = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({');
+  expect(main).toContain('const training: TrainingMenu | null = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({');
   expect(main).toContain('modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, archive: () => loaded?.archive ?? null }),');
   expect(main).toContain('touch: touchDevice,');
 });
@@ -30,7 +30,7 @@ it('one mode at a time: zombies end the range and practice, practice on its own 
   expect(main).toContain("start: () => { practice?.stop(); aimTrainer?.stop(); },");
   const trainer = main.slice(at('const aimTrainer = REPLAY_WORLD ? null : installAimTrainer({'), at('practice = REPLAY_WORLD ? null : installGrenadePractice({'));
   expect(trainer).toContain("yieldOthers: () => { if (zombies && zombies.stats().phase !== 'idle') zombies.reset(); if (practice?.session.live() !== true) practice?.stop(); },");
-  const practice = main.slice(at('practice = REPLAY_WORLD ? null : installGrenadePractice({'), at('const training = '));
+  const practice = main.slice(at('practice = REPLAY_WORLD ? null : installGrenadePractice({'), at('const training: TrainingMenu | null = '));
   expect(practice).toContain('if (practice?.session.live() !== true) aimTrainer?.stop();');
 });
 
@@ -41,7 +41,7 @@ it('grenades at the range: the trainer\'s blasts go to practice\'s throw line, a
 });
 
 it('the Training menu open over grenade practice\'s orbit has the keys', () => {
-  expect(main).toContain('screenOpen: () => training?.isOpen() === true,');
+  expect(main).toContain('screenOpen: (): boolean => training?.isOpen() === true,');
 });
 
 it('the spray board reads the page\'s own rounds and the crosshair, and draws in the scene', () => {
