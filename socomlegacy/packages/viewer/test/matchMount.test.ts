@@ -2686,7 +2686,8 @@ describe("ACT-3: the hold on Cross (XR-06's lifecycle on the menu-launched match
     order(mainPad.slice(mainPad.indexOf('return;')), [
       /pads\.poll\(navigator\);/, /gamePad\.poll\(gamePadSource\);/,   // LUI-15: the replay world's gated source (`navigator` outside it)
       /nativeSettings\.frame\(performance\.now\(\), down, polled, touch\.pad\);/, /const start = startMenu\.pad\(down, input, dt\);/,
-      /const menu = start\.owns \|\| editorOwns \|\| chat\.owns \|\| playOn && \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchangePart\.pad\(edges\)\);/,
+      // /testroom's grenade practice (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION): its camera away holds the pad as a screen does
+      /const menu = start\.owns \|\| editorOwns \|\| chat\.owns \|\| practice\?\.holdsInput\(\) === true \|\| playOn && \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchangePart\.pad\(edges\)\);/,
       /input = exchangeInput\.frame\(input, menu\);/, /if \(playOn && !menu && input\.fire !== padMerged\.fire\) trigger\(input\.fire\);/,
       /const game = menu \|\| !walking \? input : inventory\.frame\(padMerged, input, dt, frameTime\.real\(\)\);/,
       /if \(over && !menuOver\) \{ cancelAction\(over\); stanceButton\.reset\(\); \}/, /walk\.holdForMenu\(menu \|\| inventory\.isOpen\(\)\);/,

@@ -446,6 +446,12 @@ export interface ExplosionInfo {
   byEffects: boolean;
 }
 
+/**
+ * TEST_ROOM_GRENADE_PRACTICE_ADAPTATION: one read of `GrenadeCore.ownThrowWatch` -- where the grenade is drawn this
+ * frame and where its flight has it, its state, the game seconds since the release, its bounces and its record's name.
+ */
+export interface OwnThrowView { drawn: V3; pos: V3; state: Grenade['state']; age: number; bounces: number; item: string }
+
 /** Where the effects play a zAnim: the point, and the surface's normal when it lay on one. */
 export interface EffectAt { position: V3; normal?: V3 | null; velocity?: V3 | null }
 
@@ -1234,6 +1240,34 @@ export class GrenadeCore {
    */
   flashInAir(): boolean {
     return this.live.some((l) => (l.g.state === 'flight' || l.g.state === 'rest') && detonationOf(l.g.record) === 'flash');
+  }
+
+  /**
+   * TEST_ROOM_GRENADE_PRACTICE_ADAPTATION (`./grenadePractice`; product track, a browser adaptation with no original, read
+   * only): a watch on the page's own hand throw that left the hand last -- the one copy `letGo` marks with its kit
+   * (`Live.kit`), never another's, a placed charge or a launched round -- or null when none is live. The watch reads that
+   * grenade each time it is called (`OwnThrowView`) and answers null once it is gone (removed, a reset, a round's
+   * `clearAir`). Taking it and reading it change nothing the grenades do.
+   */
+  ownThrowWatch(): (() => OwnThrowView | null) | null {
+    let watched: Live | null = null;
+    for (let i = this.live.length - 1; i >= 0 && !watched; i--) {
+      const l = this.live[i]!;
+      if (l.kit !== undefined && !l.remote) watched = l;
+    }
+    if (!watched) return null;
+    const l = watched;
+    return () => {
+      if (!this.live.includes(l)) return null;
+      const g = l.g, from = l.from;
+      // As `GrenadeThrower.drawLive` places the model (MISSION R8): between the last two game frames by the flight's
+      // alpha, until it goes off; a detonated grenade where it went off.
+      const t = this.flight.alpha();
+      const drawn: V3 = from && g.state !== 'detonated'
+        ? [from.pos[0] + (g.pos[0] - from.pos[0]) * t, from.pos[1] + (g.pos[1] - from.pos[1]) * t, from.pos[2] + (g.pos[2] - from.pos[2]) * t]
+        : [g.pos[0], g.pos[1], g.pos[2]];
+      return { drawn, pos: [g.pos[0], g.pos[1], g.pos[2]], state: g.state, age: g.age, bounces: g.bounces, item: g.record.name };
+    };
   }
 
   /**
