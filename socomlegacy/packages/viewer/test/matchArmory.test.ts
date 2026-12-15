@@ -490,8 +490,8 @@ describe('AM-2: the match ARMORY takes the stick\'s flick (research 340 §2)', (
   it('both pages: the stick line right before the menu line (the original arms first, F2), owning as the menu does, the physical pad (never the touch pad\'s); armed in the loading hold (F1)', () => {
     const lines: [string, RegExp, RegExp, RegExp][] = [
       ['main.ts', /\n {2}armoryPart\.stick\(polled, edges, playOn && !\(start\.owns \|\| editorOwns \|\| chat\.owns\)\);[^\n]*\n/,
-        // /testroom's grenade practice (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION) and Training menu (TRAINING_ADAPTATION): screens over the game, holding the pad
-        /^ {2}const menu = start\.owns \|\| editorOwns \|\| chat\.owns \|\| practice\?\.holdsInput\(\) === true \|\| trainingOwns \|\| playOn && \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchangePart\.pad\(edges\)\);/,
+        // /testroom's grenade practice (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION) Training menu (TRAINING_ADAPTATION) and stick lab results (STICK_LAB_ADAPTATION): screens over the game, holding the pad
+        /^ {2}const menu = start\.owns \|\| editorOwns \|\| chat\.owns \|\| practice\?\.holdsInput\(\) === true \|\| trainingOwns \|\| labOwns \|\| playOn && \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchangePart\.pad\(edges\)\);/,
         /exchangePart\.hold\([^\n]*\n {4}armoryPart\.stick\(held, new Set\(\), false\);/],
       ['matchMount.ts', /\n {4}armoryPart\.stick\(polled, edges, !\(start\.owns \|\| chat\.owns\)\);[^\n]*\n/,
         /^ {4}const menu = start\.owns \|\| chat\.owns \|\| \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchange\.pad\(edges\)\);/,

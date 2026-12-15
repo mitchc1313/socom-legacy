@@ -6,6 +6,9 @@
  * with the room keeping the pouch full, and grenade practice live over it -- its camera, paths and readout, the offline
  * room left up for the targets (`../grenadePractice/session` `start({ live: true })`), each throw's line naming what the
  * room's blast did (`../main` hands the trainer's `onBlast` to the session's `blast`).
+ *
+ * The stick lab (STICK_LAB_ADAPTATION, `../stickLab/mode`): the game's own look-stick presets in turn on fixed drills,
+ * with its panel's choices; offered where the page mounts it.
  */
 import type { DrillId } from '../aimTrainer/drills';
 import type { TrainingMode } from './menu';
@@ -24,6 +27,8 @@ export interface TrainingModeDeps {
     start(o?: { live?: boolean }): true | string;
     stop(): void;
   };
+  /** The stick lab (`../stickLab/mode`); absent or null where the page mounts none. */
+  lab?: { active(): boolean; start(): true | string; stop(): void } | null;
   /** Null where the build mounts no zombies. */
   zombies: { start(): Promise<boolean>; reset(): void; stats(): { phase: string } } | null;
   /** The map loaded (`LoadedMap.archive`), or null. */
@@ -31,7 +36,7 @@ export interface TrainingModeDeps {
 }
 
 export function trainingModes(deps: TrainingModeDeps): TrainingMode[] {
-  const { trainer, practice, zombies } = deps;
+  const { trainer, practice, zombies, lab } = deps;
   const practising = (): boolean => practice.session.phase() !== 'off';
   const modes: TrainingMode[] = [
     {
@@ -62,6 +67,15 @@ export function trainingModes(deps: TrainingModeDeps): TrainingMode[] {
       stop: () => { practice.stop(); trainer.stop(); },
     },
   ];
+  if (lab) {
+    modes.push({
+      id: 'stick-lab', name: 'Stick lab',
+      blurb: 'Find your look-stick setting: flicks and tracking on each of the game\'s stick presets, then a side-by-side comparison.',
+      active: () => lab.active(),
+      start: () => lab.start(),
+      stop: () => lab.stop(),
+    });
+  }
   if (zombies) {
     modes.push({
       id: 'zombies', name: 'Zombies',

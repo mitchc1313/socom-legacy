@@ -83,6 +83,25 @@ describe('the Training menu\'s entries', () => {
     await expect(rig({ zombiesStart: false }).by('zombies').start()).resolves.toMatch(/Zombies line/);
   });
 
+  it('the stick lab (STICK_LAB_ADAPTATION): offered when mounted, before zombies; its panel\'s choices', () => {
+    const { deps } = rig();
+    let on = false;
+    const lab = { active: () => on, start: vi.fn(() => { on = true; return true as const; }), stop: vi.fn(() => { on = false; }) };
+    const modes = trainingModes({ ...deps, lab });
+    expect(modes.map((m) => m.id)).toEqual(['range', 'grenades', 'range-grenades', 'stick-lab', 'zombies']);
+    const entry = modes.find((m) => m.id === 'stick-lab')!;
+    expect(entry.name).toBe('Stick lab');
+    expect(entry.blurb).toMatch(/stick preset/);
+    expect(entry.start()).toBe(true);
+    expect(lab.start).toHaveBeenCalledWith();
+    expect(entry.active()).toBe(true);
+    entry.stop();
+    expect(lab.stop).toHaveBeenCalled();
+    expect(entry.active()).toBe(false);
+    lab.start.mockReturnValueOnce('Walk first.' as never);
+    expect(entry.start()).toBe('Walk first.');
+  });
+
   it('without zombies mounted (a build without them), the entry is not offered', () => {
     const { deps } = rig();
     expect(trainingModes({ ...deps, zombies: null }).map((m) => m.id)).toEqual(['range', 'grenades', 'range-grenades']);
