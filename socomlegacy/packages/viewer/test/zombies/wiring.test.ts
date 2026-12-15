@@ -18,9 +18,15 @@ it('every match the page makes is held in `net`, and inMatch reads it', () => {
   // start under the ARMORY stands it down (leaveRoom clears it) and closes the ARMORY, so it is never made beside the run
   // the re-read's low note: a start during a mod Reload map's load (the ARMORY's reopen pending, `reopenArmory`) clears
   // that reopen too, so the ARMORY never opens over the run
-  expect(main).toContain('offline: { active: () => solo !== null || soloAfterArmory !== null, stop: () => { leaveRoom(); reopenArmory = false; armory.close(); ears.stop(); showOnline(); }, restore: () => { if (loaded) connectNet(loaded); } },');
+  // The room is read through the test room's counted hold (TEST_ROOM_OFFLINE_HOLD_ADAPTATION, `../../src/testroomOfflineHold`),
+  // its lambdas the ones zombies read before grenade practice shared them; zombies' own view of it is a lease.
+  expect(main).toContain('const offlineHold = new OfflineHold({');
+  expect(main).toContain('active: () => solo !== null || soloAfterArmory !== null, stop: () => { leaveRoom(); reopenArmory = false; armory.close(); ears.stop(); showOnline(); }, restore: () => { if (loaded) connectNet(loaded); },');
+  const zombieDeps = main.slice(main.indexOf('const zombies = zombieDeath && installZombies({'), main.indexOf('if (zombieDeath && zombies) zombieDeath.onRestart'));
+  expect(zombieDeps).toContain('  offline: offlineHold.lease(),');
   expect(main).toMatch(/function leaveRoom\(\): void \{/);
-  const connect = main.slice(main.indexOf('function connectNet(map: LoadedMap): void {'), main.indexOf('function connectNet(map: LoadedMap): void {') + 800);
+  const at = main.indexOf('function connectNet(map: LoadedMap): void {');
+  const connect = main.slice(at, main.indexOf('\n}\n', at));
   expect(connect).toContain('leaveRoom();');
 });
 

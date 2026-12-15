@@ -795,3 +795,20 @@ describe('HFOV-EXACT-35 (LATER 1765): the world loader\'s 35 deg', () => {
     expect(worldFov({ hfov: 0.6109, vfov: 0.4276 })).toEqual(MAP_FOV);
   });
 });
+
+describe('the reticle as the round read it (aimAtRound; SPRAY_BOARD_ADAPTATION, read-only)', () => {
+  it('names the frame\'s sampled size, the movement target, the stance and its floor, and changes nothing', () => {
+    const a = new Accuracy(HELD_RIFLE);
+    expect(a.aimAtRound()).toEqual({ size: 1, target: 0, floor: sd.stand.targetMin, stance: 'stand' });
+    a.update(0.1, still);
+    a.sampleCone();                                                  // the frame's sample (SWAPFIRE-CONE-ORDER)
+    a.round(0, 'stand');                                             // the round opens the live size after the sample
+    const before = a.save();
+    expect(a.aimAtRound()).toEqual({ size: 1, target: 1, floor: sd.stand.targetMin, stance: 'stand' });
+    expect(a.save()).toEqual(before);
+    expect(a.state().size).toBe(8);
+    a.update(0.01, { ...still, stance: 'crouch' });
+    a.reset();                                                       // no sample: the live size
+    expect(a.aimAtRound()).toMatchObject({ size: sd.crouch.targetMin, floor: sd.crouch.targetMin, stance: 'crouch' });
+  });
+});

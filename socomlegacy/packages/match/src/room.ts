@@ -74,7 +74,7 @@ import { ExtractionAuthority, HOSTAGE_ID_BASE, PENALTY_MINUTE_READING, rescuedRe
 import { SEAL_TEAM_MASK, TERRORIST_TEAM_MASK } from './hostageAi';
 import { dangerKind, HOSTAGE_FLEE_RADIUS_READING, type Danger } from './hostageDanger';
 import { crosshairPick, pickSurfaces, ORDER_PICK_REACH_READING, type PickBody } from './hostageOrders';
-import type { CombatReport, DecidedWire, JoinResultWire, JoinWire, MatchStats, TurretMags, TurretWireYaw } from '../../viewer/src/net/protocol';
+import type { CombatReport, DecidedWire, JoinResultWire, JoinWire, KitEquipmentWire, MatchStats, TurretMags, TurretWireYaw } from '../../viewer/src/net/protocol';
 import { SEAT_HOLD_MS_ADAPTATION } from '../../viewer/src/net/protocol';
 import type { ShotLedgerFields } from '../../viewer/src/net/protocol';
 import { lineBodyDistance, shotLedgerFields } from '../../viewer/src/net/shotLedger';   // SHOT-LEDGER, an adaptation: a playtest instrument (B-16; it never changes the game)
@@ -281,6 +281,12 @@ export interface RoomOptions {
   /** Authored bot extension (FBA): trusted controller work before the ordinary tick/round spawn. */
   beforeStep?: () => void;
   beforeRoundStart?: (newMatch: boolean) => void;
+  /**
+   * AIM_TRAINER_RESPAWN_ADAPTATION (the test room's aim trainer, `viewer/src/aimTrainer`; a browser addition with no
+   * original): while it answers true, an elimination decides no round of the solo room -- the trainer brings its player
+   * back itself (`trainerRespawn`). A solo room's only; absent, or false, every round is decided as the game decides it.
+   */
+  trainerKeepsRound?: () => boolean;
   /** Extra queued human places reserved only for replacing current bots; spectators retain their own limit. */
   botReplacementSlots?: () => Partial<Record<Team, number>>;
   /** Server-owned bot lobby adaptation: choose a fresh human's side at the actual hello, not ticket admission. */
@@ -4090,6 +4096,67 @@ export class Room {
     const hits = out.hits.map((x) => ({ part: x.part, damage: x.damage * scale }));
     for (const x of hits) if (applyHit(h, x.part, x.damage, piercing)) died = true;
     return { ...out, hits, died, knock: scale === 0 ? null : out.knock };
+  }
+
+  /**
+   * AIM_TRAINER_RESPAWN_ADAPTATION (the test room's aim trainer, `viewer/src/aimTrainer`; a browser addition with no
+   * original): a dead seat of the solo room back at `at`, facing `yaw`, through `spawn` as the rule spawner's respawn
+   * (`ruleView`'s `respawn`) -- a new body, full health, the kit its weapon select last chose -- and every page told by
+   * the room's own `spawn`. The same checks as that respawn: the round is in play and no rule put the seat out. Only a
+   * solo room takes it, while the trainer's run keeps the round (`trainerKeepsRound`); nothing of the game calls it.
+   * True when the seat is alive again.
+   */
+  trainerRespawn(id: number, at: V3, yaw: number): boolean {
+    const p = this.players.get(id);
+    // AIM_TRAINER_RESPAWN_ADAPTATION: the page's own offline room only; a match server's room refuses it
+    if (!this.opts.solo || !p || p.alive || !this.inRound() || this.ruleOut.has(id)) return false;
+    this.spawn(p, 'respawn', { at, yaw });
+    return p.alive;
+  }
+
+  /**
+   * AIM_TRAINER_AMMO_ADAPTATION (the test room's aim trainer, `viewer/src/aimTrainer`; a browser addition with no
+   * original): the magazine in each firearm of a living solo seat filled to its record's capacity, and the seat told by
+   * the room's own `kit` event with the pour's `filled` and `added` (PICKUP_POUR_READING's path, so the page adds the
+   * amount to its own count, exact with rounds in flight). Only a solo room takes it: the page's own offline room, where
+   * the trainer's "unlimited ammo" asks for it. Nothing of the game calls it, and no other room changes.
+   *
+   * AIM_TRAINER_GRENADES_ADAPTATION (`what.pouch`; the trainer's "grenades at the range", a browser addition with no
+   * original): with it, every throwable and charge slot's ring filled whole too (`EquipmentSlots.fill`), each slot that
+   * changed told in the same `kit` event's `equipment` with its `added` -- the walk-over take's path (LATER 1129,
+   * `worldDrops` `equipmentTold`), so the page adds the amount to its own ring, exact with a throw it spent ahead of the
+   * room. `what.firearms` false leaves the magazines alone. True when anything was filled.
+   */
+  trainerTopUp(id: number, what: { firearms?: boolean; pouch?: boolean } = { firearms: true }): boolean {
+    const p = this.players.get(id);
+    // AIM_TRAINER_AMMO_ADAPTATION: the page's own offline room only; a match server's room refuses it
+    if (!this.opts.solo || !p?.alive) return false;
+    const filled: [number[], number[]] = [[], []], added: [number[], number[]] = [[], []];
+    if (what.firearms !== false) {
+      for (const slot of [0, 1] as const) {
+        const ring = p.mags[slot], { slots, current } = ring.state();
+        const short = ring.capacity - (slots[current] ?? 0);
+        if (short <= 0) continue;
+        ring.refill();
+        filled[slot].push(current); added[slot].push(short);
+      }
+    }
+    const equipment: KitEquipmentWire[] = [];
+    if (what.pouch) {
+      const before = p.equipmentSlots.state();
+      p.equipmentSlots.fill();
+      for (const a of p.equipmentSlots.state()) {
+        const b = before.find((x) => x.slot === a.slot && x.kind === a.kind);
+        const add = a.rounds.map((r, i) => r - (b?.rounds[i] ?? 0));
+        if (add.some((n) => n !== 0)) equipment.push({ slot: a.slot, kind: a.kind, rounds: [...a.rounds], current: a.current, added: add });
+      }
+    }
+    if (!filled[0].length && !filled[1].length && !equipment.length) return false;
+    this.send(id, {
+      type: 'kit', loadout: [...p.loadout], rounds: [p.mags[0].state().slots, p.mags[1].state().slots], filled, added,
+      ...(equipment.length ? { equipment } : {}), ...(p.detonator ? { detonator: true as const } : {}),
+    });
+    return true;
   }
 
   /**
@@ -12431,8 +12498,10 @@ export class Room {
       // ESCORT (PR #331 F3): EndRescue stops `start` at an extraction (MP52 @4528, MP53 @4560, MP82 @4300) -- no
       // elimination decides the round after it; `hostages_rescued` does (`ExtractionAuthority.startStopped`).
       const watching = since >= watch * TICK_HZ && !this.extraction?.startStopped();
+      // AIM_TRAINER_RESPAWN_ADAPTATION: a trainer's run keeps the solo round while its player is down (`trainerKeepsRound`)
+      const trainerKeeps = this.opts.solo === true && this.opts.trainerKeepsRound?.() === true;
       // solo: a side with nobody on it is never eliminated (SOLO_ROUND_PLACEHOLDER; `eliminationWinner`'s `seated`)
-      const winner = watching ? eliminationWinner(this.living(), this.opts.solo ? this.seated() : undefined) : null;
+      const winner = watching && !trainerKeeps ? eliminationWinner(this.living(), this.opts.solo ? this.seated() : undefined) : null;
       if (winner) {
         // `mp_score00` / `mp_score08` += 1 and `mp_winner` at once, `mission_timer` stopped, the two lines posted.
         this.wins[winner]++;

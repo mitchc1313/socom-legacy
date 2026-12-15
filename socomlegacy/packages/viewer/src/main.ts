@@ -15,7 +15,7 @@ import { createPageShot, type PageShot } from './forge/camera/pageShot';
 import type { ViewerHook } from './hook';
 import { createSoloTestroomTarget, soloJson, type SoloTestroomTarget } from './testroom/agent/target';
 import { testroomAntialias, testroomCoplanarOffset } from './testroomAntialias';
-import { testroomMapSide, testroomOfflineSide, testroomSide, testroomSoloSide } from './testroomSide';
+import { TESTROOM_SIDE_PARAM, testroomMapSide, testroomOfflineSide, testroomSide, testroomSoloSide } from './testroomSide';
 import { publishSoloAgentApi } from './testroom/agent/host';
 import { createLiveLocalPackDrivers } from './testroom/agent/packs';
 import { attestSoloAddress, modelPreviewAddress } from './testroom/agent/address';
@@ -34,6 +34,11 @@ import { shouldReopenArmory } from './mods/armoryReopen';
 import { mountModPanel } from './mods/panel';
 import { installZombies } from './zombies/mode';
 import { ZombieDeath } from './zombies/death';
+import { installAimTrainer } from './aimTrainer/mode';
+import { installGrenadePractice, type GrenadePractice } from './grenadePractice/mode';
+import { installTrainingMenu, type TrainingMenu } from './training/menu';
+import { trainingModes } from './training/modes';
+import { OfflineHold } from './testroomOfflineHold';
 import { createRenderer, PS2_FRAME, type Backend, type Presentation } from './renderer';
 import type { LinkLog } from './linkLog';
 import { rehearse } from './rehearsal';
@@ -54,7 +59,7 @@ import { bareWorldPieceWarnings, formatWorldPieceList, worldPieceLoadRequest, wo
 import { createWorldSwap } from './worldSwap';
 import { reportDecodeFailure, wireWorkerFailure } from './decodeFailure';
 import { spreadAcrossFrames, type Spread } from './scheduler';
-import { wantsTouchControls } from './touch';
+import { touchDevice, wantsTouchControls } from './touch';
 import { groundGrid, probeLiftOf, WalkMode } from './walk';
 import { flinchPose, RemotePlayers } from './remotePlayers';
 import type { PlayClips } from './play';
@@ -899,12 +904,20 @@ globalThis.addEventListener('keydown', testroomKeys((e: KeyboardEvent) => {   //
   const notches = new WheelNotches();
   canvas.addEventListener('wheel', testroomKeys((e: WheelEvent) => {
     if (!playOn || loadingJoin.blocked || walk.mode() !== 'walk' || armory.isOpen() || exchange.isOpen() || startMenu.isOpen() || taunts.isOpen()) return;
+    if (practice?.holdsInput()) return;             // grenade practice's orbit has the wheel (its zoom), not the inventory
     const n = notches.take(e, performance.now());
     if (n !== 0) wheelInventory(inventory, throws, n > 0 ? 1 : -1);
   }));
 }
+/**
+ * Test-room grenade practice (`./grenadePractice/mode`, TEST_ROOM_GRENADE_PRACTICE_ADAPTATION; a labelled adaptation, it
+ * does not change the match). F4 starts and stops it. Mounted below with zombies, never in a replay frame; declared here
+ * so the trigger, the pad's frame and the draw read it before then as none.
+ */
+let practice: GrenadePractice | null = null;
 /** The trigger, pressed or let go: the firearm's, another owner's first -- the turret, the launcher, a throwable (`hands`). */
 function trigger(down: boolean): void {
+  if (practice?.takeTrigger(down)) return;          // grenade practice's camera away: its press sends it back, not the game's
   firearm.trigger(down);
 }
 /**
@@ -1427,12 +1440,21 @@ let playClips: PlayClips | null = null;
  * pack do not (the #395 review's ask 5).
  */
 const zombieDeath = REPLAY_WORLD ? null : new ZombieDeath(fly.camera);
+/**
+ * The offline room as the test room's modes stand it down (`./testroomOfflineHold`, TEST_ROOM_OFFLINE_HOLD_ADAPTATION):
+ * zombies and grenade practice each through a lease of one counted hold, so one never brings the room back under the
+ * other; the last to let go does. A map load and every room made (`connectNet`) clear it.
+ */
+const offlineHold = new OfflineHold({
+  // #395 review F1 (b): the offline loopback stood down at a start (the one teardown connectNet uses) and made again at F7
+  // R1 (the re-read): the map-entry ARMORY's pending offline room counts too -- stood down with it, the ARMORY closed
+  active: () => solo !== null || soloAfterArmory !== null, stop: () => { leaveRoom(); reopenArmory = false; armory.close(); ears.stop(); showOnline(); }, restore: () => { if (loaded) connectNet(loaded); },
+});
 const zombies = zombieDeath && installZombies({
   scene, fire,
   inMatch: () => net !== null && solo === null,     // ask 2, OT.R70: a networked match (online, replay) -- every match the page holds is `net`
-  // #395 review F1 (b): the offline loopback stood down at a start (the one teardown connectNet uses) and made again at F7
-  // R1 (the re-read): the map-entry ARMORY's pending offline room counts too -- stood down with it, the ARMORY closed
-  offline: { active: () => solo !== null || soloAfterArmory !== null, stop: () => { leaveRoom(); reopenArmory = false; armory.close(); ears.stop(); showOnline(); }, restore: () => { if (loaded) connectNet(loaded); } },
+  offline: offlineHold.lease(),
+  start: () => { practice?.stop(); aimTrainer?.stop(); },   // a zombies run ends grenade practice and the range (the hold keeps the room down under the run)
   archive: () => loaded?.archive ?? null,
   ready: () => loaded?.archive === 'MP72' && walk.mode() === 'walk' && play.animStats() !== null,
   grid: () => walk.grid(),
@@ -1454,6 +1476,61 @@ const zombies = zombieDeath && installZombies({
   resetDeath: () => { zombieDeath.reset(); },
 });
 if (zombieDeath && zombies) zombieDeath.onRestart = () => { void zombies.start(); };
+/**
+ * The test room's aim trainer (`./aimTrainer`, AIM_TRAINER_ADAPTATION): a browser addition with no original. Its targets
+ * are seats of the page's own offline room (`solo`), which is made with the trainer's hooks (`roomOptions`, at the room's
+ * making below); it never starts in a networked match, and a replay frame (`REPLAY_WORLD`) mounts none of it.
+ */
+const aimTrainer = REPLAY_WORLD ? null : installAimTrainer({
+  room: () => solo?.room ?? null,
+  events: () => (solo && net ? net.client : null),
+  grid: () => walk.grid(),
+  outfits: (side) => (loaded?.types?.[side] ?? []).map((b, i) => b?.model ?? b?.character ?? `outfit ${i + 1}`),
+  playerSide: () => matchSide(),
+  switchSide: (side) => {
+    const url = new URL(globalThis.location.href);
+    if (side === 'seal') url.searchParams.delete(TESTROOM_SIDE_PARAM); else url.searchParams.set(TESTROOM_SIDE_PARAM, side);
+    globalThis.location.assign(url.toString());
+  },
+  inMatch: () => net !== null && solo === null,     // OT.R70's line, as the zombies': every networked match the page holds is `net`
+  settings: pageSettings,
+  // A run lets the modes that stand the offline room down go first: zombies, grenade practice on its own (live practice is its partner).
+  yieldOthers: () => { if (zombies && zombies.stats().phase !== 'idle') zombies.reset(); if (practice?.session.live() !== true) practice?.stop(); },
+  // SPRAY_BOARD_ADAPTATION (`./aimTrainer/spray`): the page's own rounds and the crosshair as each read it -- read only.
+  fire: () => fire, aimState: () => accuracy.aimAtRound(), scene: () => scene,
+});
+// Grenade practice (TEST_ROOM_GRENADE_PRACTICE_ADAPTATION): as zombies, every build's test room, never in a match or a
+// replay frame. The throw, the flight and the blast are the page's grenade core's; practice keeps the pouch full, holds
+// the game's input while its camera is away (the `menu` of `padFrame`) and draws over the world.
+practice = REPLAY_WORLD ? null : installGrenadePractice({
+  scene, canvas, grenade,
+  inMatch: () => net !== null && solo === null,     // as zombies': a networked match (online, replay) owns the page
+  offline: offlineHold.lease(),
+  yieldOthers: () => {                               // practice ends a zombies run, and a range run unless live over it (grenades at the range)
+    if (zombies && zombies.stats().phase !== 'idle') zombies.reset();
+    if (practice?.session.live() !== true) aimTrainer?.stop();
+  },
+  ready: () => walk.mode() === 'walk' && !walk.isDead(),
+  grid: () => walk.grid(),
+  eye: () => [fly.camera.position.x, fly.camera.position.y, fly.camera.position.z],
+  place: ({ eye, target }) => { fly.placeView(eye, target); fly.camera.updateMatrixWorld(); },
+  release: () => { grenade.cancelMenuHold(); fire.release(); },
+  metresPerUnit: () => (loaded && loaded.metersPerUnit > 0 ? loaded.metersPerUnit : null),
+  pad: () => padMerged,
+  screenOpen: (): boolean => training?.isOpen() === true,   // the Training menu open over the orbit: the keys are the menu's
+  devtools: DEV.tools,
+});
+// AIM_TRAINER_GRENADES_ADAPTATION: grenades at the range -- each target the room's blast hurt, told to practice's throw line.
+aimTrainer?.onBlast((o) => { practice?.session.blast(o); });
+/**
+ * The test room's Training menu (`./training/menu`, TRAINING_ADAPTATION): a browser addition with no original. F4, Select
+ * held then Start on a pad, a button on a touch screen: the target range, grenade practice, the two together, zombies --
+ * one at a time. Never in a replay frame; each mode still refuses a networked match itself.
+ */
+const training: TrainingMenu | null = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({
+  modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, archive: () => loaded?.archive ?? null }),
+  touch: touchDevice,
+});
 /** The name the player set (`s2u.mp.name`), or '' for the server's guest name (W3.R12). */
 function playerName(): string {
   try { return globalThis.localStorage?.getItem('s2u.mp.name') ?? ''; } catch { return ''; }
@@ -1857,6 +1934,8 @@ function padFrame(dt: number): void {
   const editorOwns = tauntDev?.frame(performance.now(), down) ?? false;
   nativeSettings.frame(performance.now(), down, polled, touch.pad);
   setBrightness(brightnessOfVars(pageOptions?.uiVars ?? cardReads.tuners()));   // Reuse the landed shared effect for the live Options manager.
+  const trainingOwns = training?.pad(down) === true;   // TRAINING_ADAPTATION: Select held then Start opens the Training menu (`./training/menu`)
+  if (trainingOwns) down.clear();                      // open, the pad is its: the START menu and the game see no button
   const start = startMenu.pad(down, input, dt);        // MATCH-01: the START menu first; up, the pad is its own
   if (matchAbort.frame(dt)) { net?.close(); for (const line of abortLines(false)) hud.postMessage(line); }
   const chat = taunts.pad(start.held, start.input);
@@ -1865,7 +1944,7 @@ function padFrame(dt: number): void {
   document.body.classList.toggle('is-taunts-open', chat.owns || editorOwns || nativeSettings.isOpen());   // the page's chrome off the native editor (`./styles.css`)
   // The ARMORY (web sprint 5 S3): open, the pad is its; no button opens it (the owner's ruling, 2026-10-02).
   armoryPart.stick(polled, edges, playOn && !(start.owns || editorOwns || chat.owns));   // AM-2 (research 340 §2): the ARMORY's dialog takes the stick's flick, as the original's (read before the press: F2)
-  const menu = start.owns || editorOwns || chat.owns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));
+  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || trainingOwns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away and the Training menu open: screens over the game
   // Browser safeguard: no consumed button becomes a game press/release after close or round reset.
   input = exchangeInput.frame(input, menu);
   // WM-STICK (OT.R130, `./menuStick`): the Circle pop-up's guard leaves a moving player his stick -- the move pair on past
@@ -2353,12 +2432,15 @@ async function boot(): Promise<void> {
       if (import.meta.env.DEV) devAfterFire();   // the panel's magazine refill, a development build's only
       acts.turretFrame(frameTime.real(), walk.isDead());   // MAP-10b (PAR-24: its cadence in real time): the turret's trigger let go off it or dead; its rounds at its cadence
       effects.setBrighten(brightenOf(lighting));
+      practice?.beforeEffects();      // grenade practice's camera away: its last pose, so the particles face the view drawn (the listener stays the game's camera)
       firearm.effectsFrame(dt, fly.camera);   // EFFECTS: the zAnim effect runs, the casings, the particles
       fly.camera.updateMatrixWorld();
       sound.frame(fly.camera, walk.gameCamera());   // the game's listener is the camera (0x48dd40; #479: the game's); the reverb, the beds
       solo?.drain(performance.now());      // research 209 §18: the room's due ticks, and their detonate, before the page's fuse decides
       created.setGlow(throws.frame(dt, frameTime.real()));   // the throws, the launcher, the flashbang's wash and its glow (`./matchThrow`; PAR-34: the timed rules in real time)
       if (throws.grenade.flashInAir()) created.promoteGlow?.();   // WM-17 (LATER 772): a flashbang in the air -- the drawn bodies' glow compiles first
+      if (practice?.session.live() && aimTrainer?.range.active !== true) practice?.stop();   // grenades at the range: the range stopped, practice with it
+      practice?.frame(dt);            // grenade practice: after the grenades' step, the pouch topped up and its camera placed for the draw
       view?.frame(fly.camera, dt, firearm.renderView());   // the flares turn, the LODs pick, the oceans scroll -- before the draw (PF-29: the zoom's view; PV-7b: the watched player's while the view is drawn)
       if (rehearsal) {                 // #21: the walk's first draws, before this frame's render clears over them
         const b = rehearsal;
@@ -2385,7 +2467,7 @@ async function boot(): Promise<void> {
       hud.setScoreboard(scoreboard);     // research 87 §12: SELECT (Tab) held; it hides the reticle too (L56808-56828)
       // PAR-94 B2/B3 (research 322 §4.1): the walker's kit neither under the ARMORY nor before the room's spawn of the page.
       const spawned = pageSpawned({ room: net !== null, spawned: ownSpawned, armoryOpen: armory.isOpen() });
-      firearm.showReticle(created.renderer, walking, tacMap.isOpen(), scoreboard, spawned);   // none while dead (`reticleShown`)
+      firearm.showReticle(created.renderer, walking && practice?.holdsInput() !== true, tacMap.isOpen(), scoreboard, spawned);   // none while dead (`reticleShown`); none while grenade practice's camera is away
       // Was: `hud.setVisible(walking)` -- drawn under the offline ARMORY and from the walk's start, before any spawn.
       hud.setVisible(walking && spawned); hud.setSpectator(spectating);   // PAR-48 (research 282): a spectator's or a dead player's view; null the walker's
       { const own = ownHudName(net); hud.setPlayerName(own.name, own.tag); }   // NU-9 N1 (research 327): the walker's own name and tag, apart
@@ -2551,6 +2633,10 @@ function leaveRoom(): void {
  * connection is closed first.
  */
 function connectNet(map: LoadedMap): void {
+  // A room made ends grenade practice (its bottomless pouch never in a room) and lets every test-room mode's hold on the
+  // offline room go: the room is made here. A mode's own return comes here with its hold already let go.
+  practice?.stop({ restore: false });
+  offlineHold.clear();
   if (variantBlocksOnline(map, !!NET.url) && !customOffline.has(map)) { load(map.path); return; }   // DAY-3b: never a variant in a room
   // The offline ARMORY open on this map entry while its room is made again (the clips landed late): kept open, the new
   // room made when it is left -- never opened a second time (once a map entry).
@@ -2732,6 +2818,12 @@ function connectNet(map: LoadedMap): void {
         // The page's player is the host's SEAL (`?side=terrorist`: a Terrorist, TESTROOM-SIDE); its type's record is the developer's kit when one was asked for.
         rules: RULES, kits: map.arsenal ?? null, soloKit: () => loadouts.devKit(),
         ...(TESTROOM_SIDE === 'seal' ? {} : { soloSide: testroomSoloSide(TESTROOM_SIDE) }),   // TESTROOM-SIDE (an adaptation): `?side=terrorist` seats it a Terrorist
+        // AIM_TRAINER_ADAPTATION: the trainer's hooks (its targets' steps and round start, the combat report it reads) and its
+        // targets' sides ahead of the page's own; with no target seated, the side above, unchanged.
+        ...(aimTrainer ? {
+          ...aimTrainer.roomOptions(),
+          soloSide: ((base) => (id: number) => aimTrainer.range.sideOf(id) ?? base?.(id))(TESTROOM_SIDE === 'seal' ? undefined : testroomSoloSide(TESTROOM_SIDE)),
+        } : {}),
         bodies: hitBodiesOfPage(map, playClips),        // each side's own capsules, as the server's (`./teamBody`)
         // RB-47 (RB.R4, RB.R6; OT.R114, a browser adaptation): the mouse's turn cap off -- the player's mover on the open look
         // gate (`./net/lookGate` 'free'; a CPU seat keeps the law, match `room.ts` `newSim`) where the page reads the mouse.
@@ -2799,6 +2891,9 @@ function show(map: LoadedMap): void {
   const variant = testroomVariant(loadVariantSearch(SEARCH, variantPick, wantedMap, map.archive), map, undefined, { online: !!NET.url });   // DAY-FIX2 F3: offline only
   if (variant) { map = customOffline.has(map) ? customOffline.mark(variant.map) : variant.map; ui.setStatus(variant.line, variant.applied ? 'ok' : 'error'); }
   zombies?.reset({ restore: false });             // #395 F1: the map load makes its own room
+  practice?.stop({ restore: false });             // as zombies': grenade practice ends, the load makes its own room
+  offlineHold.clear();
+  aimTrainer?.reset();                            // AIM_TRAINER_ADAPTATION: a new map ends the run (its room goes with it)
   const t0 = performance.now();
   loaded = map;
   const pieceList = document.getElementById('model-pack-pieces');
