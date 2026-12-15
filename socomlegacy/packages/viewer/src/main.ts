@@ -37,6 +37,8 @@ import { ZombieDeath } from './zombies/death';
 import { installAimTrainer } from './aimTrainer/mode';
 import { installGrenadePractice, type GrenadePractice } from './grenadePractice/mode';
 import { installTrainingMenu, type TrainingMenu } from './training/menu';
+import { installStickLab } from './stickLab/mode';
+import { cardOptionStore } from './modern/settings/store';
 import { trainingModes } from './training/modes';
 import { OfflineHold } from './testroomOfflineHold';
 import { createRenderer, PS2_FRAME, type Backend, type Presentation } from './renderer';
@@ -69,7 +71,7 @@ import { campaignEntry, campaignInstrumentOn, campaignStand, campaignStemOf, typ
 import { PageSession, sessionKeyFor } from './net/session';
 import { corpseShownS, DEATH_CLIPS, FLINCH_CLIPS } from './net/deaths';
 import { explosionShake } from './look';
-import { mergeInput, noInput, PadWatch, padInput, pressedSince, type Input } from './gamepad';
+import { mergeInput, noInput, PadWatch, padInput, padRaw, pressedSince, type Input } from './gamepad';
 import { storeOf } from './mobileTip';
 import { exchangeTaps, mountTip, mountTouch, promptDeviceOf, readsPad } from './matchTouch';
 import { seatClaimDeviceOf } from './seatClaim';
@@ -1523,12 +1525,48 @@ practice = REPLAY_WORLD ? null : installGrenadePractice({
 // AIM_TRAINER_GRENADES_ADAPTATION: grenades at the range -- each target the room's blast hurt, told to practice's throw line.
 aimTrainer?.onBlast((o) => { practice?.session.blast(o); });
 /**
+ * The test room's stick lab (`./stickLab/mode`, STICK_LAB_ADAPTATION): a browser addition with no original. While it runs
+ * it puts the game's own look-stick presets on the camera's look in turn -- the words CONTROLLER OPTIONS' own choice gives
+ * (`./look` `lookStickOf`) -- reads the reticle's ray and the look stick each frame, and gives the stored stick back; a
+ * preset chosen on its results screen is saved through the options' own `setStickPreset`. Never in a networked match,
+ * never in a replay frame; a screen over the game pauses it.
+ */
+const stickLab = REPLAY_WORLD ? null : installStickLab({
+  aim: () => {
+    const a = walk.aim();
+    if (!a) return null;
+    const p = fly.camera.position;
+    return { eye: [p.x, p.y, p.z], at: a };
+  },
+  push: () => (readsPad(gamePad) ? padRaw(padMerged.lookX, padMerged.lookY, padMerged.lookZone) : null),
+  stick: {
+    current: () => fly.lookOptions().stick,
+    set: (s) => { fly.setLookOptions({ stick: s ?? playOptions.current().stick }); },
+    yours: () => playOptions.current().stick,
+  },
+  keepPreset: (n) => cardOptionStore().setStickPreset?.(n) === true,
+  ready: () => walk.mode() === 'walk' && !walk.isDead(),
+  inMatch: () => net !== null && solo === null,
+  paused: () => fly.inputSuspended(),
+  // One practice mode at a time: another started stops the lab (it says which); the lab's start lets the others go first.
+  busy: () => (aimTrainer?.range.active ? 'the target range' : practice && practice.session.phase() !== 'off' ? 'grenade practice'
+    : zombies && zombies.stats().phase !== 'idle' ? 'zombies' : null),
+  yieldOthers: () => {
+    if (zombies && zombies.stats().phase !== 'idle') zombies.reset();
+    if (practice && practice.session.phase() !== 'off') practice.stop();
+    aimTrainer?.stop();
+  },
+  settings: pageSettings,
+  scene: () => scene,
+  camera: () => fly.camera,
+});
+/**
  * The test room's Training menu (`./training/menu`, TRAINING_ADAPTATION): a browser addition with no original. F4, Select
  * held then Start on a pad, a button on a touch screen: the target range, grenade practice, the two together, zombies --
  * one at a time. Never in a replay frame; each mode still refuses a networked match itself.
  */
 const training: TrainingMenu | null = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({
-  modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, archive: () => loaded?.archive ?? null }),
+  modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, lab: stickLab, archive: () => loaded?.archive ?? null }),
   touch: touchDevice,
 });
 /** The name the player set (`s2u.mp.name`), or '' for the server's guest name (W3.R12). */
@@ -1936,6 +1974,8 @@ function padFrame(dt: number): void {
   setBrightness(brightnessOfVars(pageOptions?.uiVars ?? cardReads.tuners()));   // Reuse the landed shared effect for the live Options manager.
   const trainingOwns = training?.pad(down) === true;   // TRAINING_ADAPTATION: Select held then Start opens the Training menu (`./training/menu`)
   if (trainingOwns) down.clear();                      // open, the pad is its: the START menu and the game see no button
+  const labOwns = stickLab?.pad(down) === true;        // STICK_LAB_ADAPTATION: its results screen open, the pad is its
+  if (labOwns) down.clear();
   const start = startMenu.pad(down, input, dt);        // MATCH-01: the START menu first; up, the pad is its own
   if (matchAbort.frame(dt)) { net?.close(); for (const line of abortLines(false)) hud.postMessage(line); }
   const chat = taunts.pad(start.held, start.input);
@@ -1944,7 +1984,7 @@ function padFrame(dt: number): void {
   document.body.classList.toggle('is-taunts-open', chat.owns || editorOwns || nativeSettings.isOpen());   // the page's chrome off the native editor (`./styles.css`)
   // The ARMORY (web sprint 5 S3): open, the pad is its; no button opens it (the owner's ruling, 2026-10-02).
   armoryPart.stick(polled, edges, playOn && !(start.owns || editorOwns || chat.owns));   // AM-2 (research 340 §2): the ARMORY's dialog takes the stick's flick, as the original's (read before the press: F2)
-  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || trainingOwns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away and the Training menu open: screens over the game
+  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || trainingOwns || labOwns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away, the Training menu or the stick lab's results open: screens over the game
   // Browser safeguard: no consumed button becomes a game press/release after close or round reset.
   input = exchangeInput.frame(input, menu);
   // WM-STICK (OT.R130, `./menuStick`): the Circle pop-up's guard leaves a moving player his stick -- the move pair on past
@@ -2441,6 +2481,7 @@ async function boot(): Promise<void> {
       if (throws.grenade.flashInAir()) created.promoteGlow?.();   // WM-17 (LATER 772): a flashbang in the air -- the drawn bodies' glow compiles first
       if (practice?.session.live() && aimTrainer?.range.active !== true) practice?.stop();   // grenades at the range: the range stopped, practice with it
       practice?.frame(dt);            // grenade practice: after the grenades' step, the pouch topped up and its camera placed for the draw
+      stickLab?.frame(dt);            // STICK_LAB_ADAPTATION: the reticle's aim read, the lab's rings placed for the draw
       view?.frame(fly.camera, dt, firearm.renderView());   // the flares turn, the LODs pick, the oceans scroll -- before the draw (PF-29: the zoom's view; PV-7b: the watched player's while the view is drawn)
       if (rehearsal) {                 // #21: the walk's first draws, before this frame's render clears over them
         const b = rehearsal;
@@ -2894,6 +2935,7 @@ function show(map: LoadedMap): void {
   practice?.stop({ restore: false });             // as zombies': grenade practice ends, the load makes its own room
   offlineHold.clear();
   aimTrainer?.reset();                            // AIM_TRAINER_ADAPTATION: a new map ends the run (its room goes with it)
+  stickLab?.reset();                              // STICK_LAB_ADAPTATION: a new map ends the lab's run, the stored stick back
   const t0 = performance.now();
   loaded = map;
   const pieceList = document.getElementById('model-pack-pieces');
