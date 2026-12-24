@@ -48,6 +48,48 @@ describe('the plan', () => {
   });
 });
 
+describe('the one-setting check and the dead-zone sweep', () => {
+  it('a check: flicks then tracking on one setting, "yours" counted as the preset it is', () => {
+    expect(labPlan('check', 'seal', custom)).toEqual([{ setting: 'seal', drill: 'flick' }, { setting: 'seal', drill: 'track' }]);
+    expect(labPlan('check', 'yours', lookStickOf(1, null)).map((p) => p.setting)).toEqual(['sailor', 'sailor']);
+  });
+
+  it('a sweep: flicks then tracking at each dead zone, on the setting\'s own speed and wind-up', () => {
+    const plan = labPlan('sweep', 'seal', custom, 0.05);
+    expect(plan.map((p) => p.drill)).toEqual(['flick', 'track', 'flick', 'track', 'flick', 'track', 'flick', 'track']);
+    expect(plan.map((p) => Math.round(p.stick!.deadZone * 100))).toEqual([16, 16, 12, 12, 8, 8, 5, 5]);
+    expect(plan.every((p) => p.setting === 'seal' && p.stick!.gain === lookStickOf(2, null).gain)).toBe(true);
+    expect(plan[2]!.label).toMatch(/SEAL.*dead zone 12%/);
+  });
+
+  it('a sweep puts each dead zone on the stick in turn and keeps each one\'s numbers with the stick it ran on', () => {
+    const r = rig();
+    r.start({ run: 'sweep', setting: 'seal', floor: 0.05 });
+    r.until(() => !r.s.active());
+    expect(r.applyStick.mock.calls.map((c) => Math.round(c[0].deadZone * 100))).toEqual([16, 12, 8, 5]);
+    const res = r.s.results();
+    expect(res.map((x) => Math.round(x.stick.deadZone * 100))).toEqual([16, 12, 8, 5]);
+    expect(res.every((x) => x.setting === 'seal' && x.flick !== null && x.track !== null)).toBe(true);
+    expect(r.restore).toHaveBeenCalledTimes(1);
+  });
+
+  it('the view names the dead zone under test, has its stick, and counts the settings rather than the drills', () => {
+    const r = rig();
+    r.start({ run: 'sweep', setting: 'seal', floor: 0.05 });
+    r.frame();
+    expect(r.s.view()).toMatchObject({ entry: 0, entries: 4 });
+    expect(r.s.view().label).toMatch(/dead zone 16%/);
+    expect(r.s.view().stick).toEqual(lookStickOf(2, null));
+    expect(r.s.expectedStick()).toEqual(lookStickOf(2, null));
+    r.until(() => r.s.view().entry === 1);
+    expect(r.s.view().label).toMatch(/dead zone 12%/);
+    expect(Math.round(r.s.expectedStick()!.deadZone * 100)).toBe(12);
+    r.start({ run: 'check', setting: 'sailor' });
+    r.frame();
+    expect(r.s.view()).toMatchObject({ entry: 0, entries: 1, label: 'SAILOR', drill: 'flick' });
+  });
+});
+
 describe('a run', () => {
   it('puts the first setting on the stick at once, then an intro with no ring', () => {
     const r = rig();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RIGHT_STICK } from '../../src/look';
-import { ADVICE, adviceOf, recommend, type LabResult } from '../../src/stickLab/advice';
+import { ADVICE, adviceOf, recommend, recommendDeadZone, type LabResult } from '../../src/stickLab/advice';
 import type { FlickSummary, TrackResult } from '../../src/stickLab/measure';
 
 /** What the stick lab says about a setting's numbers, and which setting it suggests (the lab's own reading, STICK_LAB_ADAPTATION). */
@@ -88,5 +88,37 @@ describe('the suggestion across settings', () => {
     const s = recommend([result('recruit', flick({ meanAcquireS: 1.0 }), null), result('seal', null, track())]);
     expect(s?.fastestFlicks).toBe('recruit');
     expect(s?.bestTracking).toBe('seal');
+  });
+});
+
+describe('the dead-zone sweep\'s suggestion', () => {
+  const row = (deadZone: number, acquire: number, onTarget: number): LabResult =>
+    ({ setting: 'seal', stick: { ...RIGHT_STICK, deadZone }, at: 1, flick: flick({ meanAcquireS: acquire }), track: track({ onTargetShare: onTarget }) });
+
+  it('none with fewer than two dead zones', () => {
+    expect(recommendDeadZone([row(0.16, 0.9, 0.5)])).toBeNull();
+  });
+
+  it('the dead zone with the best ranks, by the game\'s slider too; smaller ones did no better', () => {
+    const r = recommendDeadZone([row(0.16, 0.95, 0.5), row(0.12, 0.85, 0.6), row(0.08, 0.8, 0.65), row(0.05, 0.82, 0.55)]);
+    expect(r?.index).toBe(2);
+    expect(r?.why).toMatch(/^dead zone 8%: the fastest flicks and the best tracking/);
+    expect(r?.why).toMatch(/smaller than 8% did no better/i);
+    expect(r?.smallest).toBe(false);
+  });
+
+  it('says when the smallest dead zone tried did best', () => {
+    const r = recommendDeadZone([row(0.16, 0.95, 0.5), row(0.08, 0.85, 0.6), row(0.05, 0.8, 0.65)]);
+    expect(r?.index).toBe(2);
+    expect(r?.smallest).toBe(true);
+    expect(r?.why).toMatch(/smallest dead zone tried/i);
+  });
+
+  it('a split result: the best balance, naming which did each best', () => {
+    const r = recommendDeadZone([row(0.16, 0.8, 0.3), row(0.12, 1.1, 0.7), row(0.08, 0.85, 0.6), row(0.05, 0.9, 0.5)]);
+    expect(r?.index).toBe(2);
+    expect(r?.why).toMatch(/^dead zone 8%: the best balance/);
+    expect(r?.why).toMatch(/fastest flicks: dead zone 16%/);
+    expect(r?.why).toMatch(/best tracking: dead zone 12%/);
   });
 });

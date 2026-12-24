@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { lookStickOf, RIGHT_STICK, type StickConfig } from '../../src/look';
 import {
-  comparisonSettings, LAB_SETTING_ORDER, LAB_SETTINGS, presetOfStick, resolveSetting, sameStick, stickFacts, stickOfSetting,
+  comparisonSettings, deadZoneOfSlider, LAB_SETTING_ORDER, LAB_SETTINGS, presetOfStick, resolveSetting, sameStick, sliderOfDeadZone,
+  stickFacts, stickOfSetting, SWEEP_SLIDERS, sweepSticks,
 } from '../../src/stickLab/settings';
 
 /**
@@ -67,5 +68,54 @@ describe('what a setting does to the look stick', () => {
     expect(sa.windUpS).toBeLessThan(r.windUpS);
     expect(se.halfPushTurnDeg).toBeGreaterThan(sa.halfPushTurnDeg);
     expect(sa.halfPushTurnDeg).toBeGreaterThan(r.halfPushTurnDeg);
+  });
+});
+
+describe('the game\'s own DEAD ZONE slider (CUSTOM)', () => {
+  it('a slider position (0..100 %, the options\' 2 % step) gives the dead zone its watcher writes: 1 % to 50 %', () => {
+    expect(deadZoneOfSlider(0)).toBeCloseTo(0.01, 6);
+    expect(deadZoneOfSlider(30)).toBeCloseTo(0.16, 6);
+    expect(deadZoneOfSlider(58)).toBeCloseTo(0.3, 6);
+    expect(deadZoneOfSlider(100)).toBeCloseTo(0.5, 6);
+  });
+
+  it('a dead zone back to its slider position, on the 2 % step; every position round-trips but the top', () => {
+    expect(sliderOfDeadZone(RIGHT_STICK.deadZone)).toBe(58);
+    expect(sliderOfDeadZone(lookStickOf(2, null).deadZone)).toBe(30);
+    for (let p = 0; p <= 98; p += 2) expect(sliderOfDeadZone(deadZoneOfSlider(p))).toBe(p);
+    // the watcher clamps the sum at 1 before halving: 98 % and 100 % write the same 50 %
+    expect(deadZoneOfSlider(100)).toBe(deadZoneOfSlider(98));
+  });
+});
+
+describe('the dead-zone sweep (the lab\'s ladder, each rung a position of the game\'s own slider)', () => {
+  const seal = lookStickOf(2, null);
+  const percents = (dz: readonly { stick: StickConfig }[]) => dz.map((e) => Math.round(e.stick.deadZone * 100));
+
+  it('the ladder: positions the game\'s slider can take', () => {
+    expect(SWEEP_SLIDERS.length).toBeGreaterThan(2);
+    for (const p of SWEEP_SLIDERS) { expect(p % 2).toBe(0); expect(p).toBeGreaterThanOrEqual(0); expect(p).toBeLessThanOrEqual(100); }
+  });
+
+  it('the setting\'s own dead zone and each rung at or above the drift guard, largest first; the speed and wind-up kept', () => {
+    const s = sweepSticks(seal, 0.05);
+    expect(percents(s)).toEqual([16, 12, 8, 5]);
+    expect(s.map((e) => e.own)).toEqual([true, false, false, false]);
+    expect(s.map((e) => e.slider)).toEqual([30, 22, 14, 8]);
+    expect(s[0]!.stick).toBe(seal);
+    for (const e of s) expect({ ...e.stick, deadZone: 0 }).toEqual({ ...seal, deadZone: 0 });
+  });
+
+  it('RECRUIT\'s 30 % with the whole ladder under it; with no guard, the lowest rung too', () => {
+    expect(percents(sweepSticks(RIGHT_STICK, 0))).toEqual([30, 16, 12, 8, 5, 3]);
+  });
+
+  it('a CUSTOM dead zone takes its place among the rungs', () => {
+    const c = { ...seal, deadZone: deadZoneOfSlider(10) };
+    expect(sweepSticks(c, 0.05).map((e) => [Math.round(e.stick.deadZone * 100), e.own])).toEqual([[16, false], [12, false], [8, false], [6, true], [5, false]]);
+  });
+
+  it('a guard above every rung leaves the setting alone', () => {
+    expect(sweepSticks(seal, 0.2).map((e) => e.own)).toEqual([true]);
   });
 });

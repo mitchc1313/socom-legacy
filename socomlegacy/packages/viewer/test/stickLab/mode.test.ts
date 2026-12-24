@@ -4,9 +4,10 @@ import { Scene } from 'three';
 import { lookStickOf, RIGHT_STICK, type StickConfig } from '../../src/look';
 import type { LabResult } from '../../src/stickLab/advice';
 import { dirOf } from '../../src/stickLab/measure';
-import { keepResults, readResults } from '../../src/stickLab/store';
+import { stickTunersOfPreset } from '@s2u/ui';
+import { keepResults, keepSweep, readResults, readSweep } from '../../src/stickLab/store';
 import {
-  installStickLab, STICK_LAB_ADAPTATION, STICK_LAB_IN_MATCH, STICK_LAB_NEEDS_WALK, type StickLab, type StickLabDeps,
+  installStickLab, keepCustomStick, STICK_LAB_ADAPTATION, STICK_LAB_IN_MATCH, STICK_LAB_NEEDS_WALK, STICK_LAB_SWEEP_NEEDS_PAD, type StickLab, type StickLabDeps,
 } from '../../src/stickLab/mode';
 
 /**
@@ -251,5 +252,165 @@ describe('the results screen', () => {
     const r = seeded();
     (document.getElementById('stick-lab-clear') as HTMLButtonElement).click();
     expect(readResults(r.settings, 'medium', 'medium')).toEqual([]);
+  });
+});
+
+const measured = (setting: LabResult['setting'], stick: StickConfig, acquire: number, onTarget: number): LabResult => ({
+  setting, stick, at: 1,
+  flick: { trials: 16, acquired: 16, meanAcquireS: acquire, meanStartDelayS: 0.2, meanStickLagS: 0.08, bands: {
+    small: { n: 5, meanAcquireS: 0.5, meanOvershootPct: 0.1, meanReversals: 0.4, fullPushShare: 0 },
+    medium: { n: 5, meanAcquireS: 0.8, meanOvershootPct: 0.1, meanReversals: 0.4, fullPushShare: 0.2 },
+    large: { n: 6, meanAcquireS: 1.0, meanOvershootPct: 0.1, meanReversals: 0.4, fullPushShare: 0.3 } } },
+  track: { seconds: 11.2, onTargetShare: onTarget, meanErrorDeg: 1, leadDeg: -0.3 },
+});
+
+describe('checking one setting', () => {
+  it('runs both drills on it, then shows this run, and the run before it once there is one', () => {
+    const r = rig();
+    r.lab.start({ run: 'check', setting: 'seal' });
+    expect(r.set).toHaveBeenLastCalledWith(lookStickOf(2, null));
+    r.frames(60 * 60 * 2);
+    expect(r.lab.active()).toBe(false);
+    const kept = readResults(r.settings, 'medium', 'medium');
+    expect(kept.map((x) => x.setting)).toEqual(['seal']);
+    expect(kept[0]!.flick).not.toBeNull();
+    expect(kept[0]!.track).not.toBeNull();
+    const screen = document.getElementById('stick-lab-results')!;
+    expect(screen.hidden).toBe(false);
+    expect(screen.querySelector('h2')!.textContent).toMatch(/CHECK/);
+    expect([...screen.querySelectorAll('tbody tr')].map((tr) => tr.firstChild!.textContent)).toEqual(['This run']);
+    expect(screen.querySelector('.stick-lab-pick')!.textContent).toMatch(/Use SEAL/);
+    (screen.querySelector('.stick-lab-again') as HTMLButtonElement).click();
+    r.frames(60 * 60 * 2);
+    expect([...screen.querySelectorAll('tbody tr')].map((tr) => tr.firstChild!.textContent)).toEqual(['This run', 'Last time']);
+    expect(screen.querySelector('.sl-rec')!.textContent).toMatch(/last time/i);
+  }, 30000);
+
+  it('the HUD names the one setting and counts no settings', () => {
+    const r = rig();
+    r.lab.start({ run: 'check', setting: 'sailor' });
+    r.frames(1);
+    const title = document.querySelector('#stick-lab-hud .sl-title')!.textContent!;
+    expect(title).toMatch(/SAILOR/);
+    expect(title).not.toMatch(/\(1\/1\)/);
+  });
+});
+
+describe('the dead-zone sweep', () => {
+  const seal = lookStickOf(2, null);
+
+  it('needs a pad, and a drift guard that leaves a dead zone to try; refused, the stick is left alone', () => {
+    const a = rig({ push: () => null });
+    expect(a.lab.start({ run: 'sweep', setting: 'seal' })).toBe(STICK_LAB_SWEEP_NEEDS_PAD);
+    expect(a.lab.active()).toBe(false);
+    a.lab.dispose(); lab = null; document.body.innerHTML = '';
+    const b = rig({ driftGuard: () => 0.2 });
+    expect(b.lab.start({ run: 'sweep', setting: 'seal' })).toMatch(/drift guard \(20%\)/);
+    expect(b.lab.active()).toBe(false);
+    expect(b.set).not.toHaveBeenCalled();
+  });
+
+  it('the panel says which dead zones a sweep will try', () => {
+    rig({ driftGuard: () => 0.05 });
+    const run = document.getElementById('stick-lab-run') as HTMLSelectElement, setting = document.getElementById('stick-lab-setting') as HTMLSelectElement;
+    setting.value = 'seal'; setting.dispatchEvent(new Event('change'));
+    run.value = 'sweep'; run.dispatchEvent(new Event('change'));
+    expect(setting.disabled).toBe(false);
+    expect(document.querySelector('#stick-lab .sl-sweep')!.textContent).toMatch(/16%, 12%, 8% and 5%/);
+  });
+
+  it('puts each dead zone on in turn, keeps the sweep, gives the stick back and shows it', () => {
+    const r = rig({ driftGuard: () => 0.05 });
+    expect(r.lab.start({ run: 'sweep', setting: 'seal' })).toBe(true);
+    r.frames(1);
+    expect(document.getElementById('stick-lab-hud')!.textContent).toMatch(/dead zone 16%.*\(1\/4\)/);
+    r.frames(60 * 60 * 4);
+    expect(r.lab.active()).toBe(false);
+    expect(r.set).toHaveBeenLastCalledWith(null);
+    expect(r.set.mock.calls.filter((c) => c[0] !== null).map((c) => Math.round(c[0]!.deadZone * 100))).toEqual([16, 12, 8, 5]);
+    const kept = readSweep(r.settings, 'medium', 'medium')!;
+    expect(kept.base).toBe('seal');
+    expect(kept.floor).toBe(0.05);
+    expect(kept.results.map((x) => Math.round(x.stick.deadZone * 100))).toEqual([16, 12, 8, 5]);
+    expect(readResults(r.settings, 'medium', 'medium')).toEqual([]);           // a sweep is kept apart from the settings' rows
+    const screen = document.getElementById('stick-lab-results')!;
+    expect(screen.hidden).toBe(false);
+    expect(screen.querySelector('h2')!.textContent).toMatch(/DEAD-ZONE SWEEP/);
+    expect(screen.querySelectorAll('tbody tr')).toHaveLength(4);
+    expect(screen.querySelector('tbody tr')!.textContent).toMatch(/16%.*now/);
+  }, 60000);
+
+  const seeded = (o: Partial<StickLabDeps> & { yours?: StickConfig } = {}, base: 'seal' | 'yours' = 'seal', baseStick: StickConfig = seal, best = 0.08) => {
+    const keepCustom = vi.fn((_t: { sensitivity?: number; inertia?: number; deadZone: number }) => true);
+    const r = rig({ keepCustom, ...o });
+    const rows = [0.16, 0.12, 0.08, 0.05].map((dz) => measured(base, { ...baseStick, deadZone: dz }, dz === best ? 0.7 : 1, dz === best ? 0.8 : 0.5));
+    keepSweep(r.settings, 'medium', 'medium', { base, baseStick, floor: 0.05, results: rows, at: 1 });
+    (document.getElementById('stick-lab-show') as HTMLButtonElement).click();
+    return { ...r, keepCustom, screen: document.getElementById('stick-lab-results')! };
+  };
+
+  it('Results shows the last sweep, and its pick saved as CUSTOM with the preset\'s look speed and acceleration', () => {
+    const r = seeded();
+    expect(r.screen.textContent).toMatch(/Dead-zone sweep/);
+    const use = r.screen.querySelector('.stick-lab-use-dz') as HTMLButtonElement;
+    expect(use.textContent).toMatch(/Use dead zone 8%/);
+    use.click();
+    const t = stickTunersOfPreset(2);
+    expect(r.keepCustom).toHaveBeenCalledWith({ sensitivity: t.sensitivity, inertia: t.inertia, deadZone: Math.fround(0.14) });
+    expect(r.screen.querySelector('.sl-note')!.textContent).toMatch(/CUSTOM.*14%/);
+  });
+
+  it('a sweep of the player\'s own CUSTOM stick saves the dead zone alone', () => {
+    const custom: StickConfig = { ...seal, gain: 0.9, ramp: 0.3, deadZone: 0.16 };
+    const r = seeded({ yours: custom }, 'yours', custom);
+    (r.screen.querySelector('.stick-lab-use-dz') as HTMLButtonElement).click();
+    expect(r.keepCustom).toHaveBeenCalledWith({ deadZone: Math.fround(0.14) });
+  });
+
+  it('refused, or the player\'s CUSTOM stick changed since: says where to set it', () => {
+    const r = seeded();
+    r.keepCustom.mockReturnValueOnce(false);
+    (r.screen.querySelector('.stick-lab-use-dz') as HTMLButtonElement).click();
+    expect(r.screen.querySelector('.sl-note')!.textContent).toMatch(/CONTROLLER OPTIONS.*CUSTOM.*Dead zone.*14%/);
+    lab!.dispose(); lab = null; document.body.innerHTML = '';
+    const custom: StickConfig = { ...seal, gain: 0.9, ramp: 0.3, deadZone: 0.16 };
+    const s = seeded({ yours: { ...custom, gain: 0.7 } }, 'yours', custom);
+    (s.screen.querySelector('.stick-lab-use-dz') as HTMLButtonElement).click();
+    expect(s.keepCustom).not.toHaveBeenCalled();
+    expect(s.screen.querySelector('.sl-note')!.textContent).toMatch(/changed since/);
+  });
+
+  it('the setting\'s own dead zone best: nothing to change', () => {
+    const r = seeded({ yours: seal }, 'seal', seal, 0.16);
+    expect(r.screen.querySelector('.stick-lab-use-dz')).toBeNull();
+    expect(r.screen.textContent).toMatch(/already/);
+  });
+});
+
+describe('saving a CUSTOM stick through the options\' own store', () => {
+  const store = (refuse: string | null = null) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      setTuner: vi.fn((n: string, v: number) => { calls.push(`${n}=${v}`); return n !== refuse; }),
+      setStickPreset: vi.fn((v: number) => { calls.push(`preset=${v}`); return refuse !== 'preset'; }),
+    };
+  };
+
+  it('writes each slider given, then CUSTOM, so CUSTOM keeps them', () => {
+    const s = store();
+    expect(keepCustomStick(s, { sensitivity: 1, inertia: 0.75, deadZone: 0.14 })).toBe(true);
+    expect(s.calls).toEqual(['STICK_SENSITIVITY=1', 'STICK_INERTIA=0.75', 'STICK_DEADZONE=0.14', 'preset=3']);
+    const t = store();
+    expect(keepCustomStick(t, { deadZone: 0.06 })).toBe(true);
+    expect(t.calls).toEqual(['STICK_DEADZONE=0.06', 'preset=3']);
+  });
+
+  it('a write refused stops it, and CUSTOM is not chosen; a store without presets refuses', () => {
+    const s = store('STICK_INERTIA');
+    expect(keepCustomStick(s, { sensitivity: 1, inertia: 0.75, deadZone: 0.14 })).toBe(false);
+    expect(s.calls).toEqual(['STICK_SENSITIVITY=1', 'STICK_INERTIA=0.75']);
+    expect(keepCustomStick(store('preset'), { deadZone: 0.14 })).toBe(false);
+    expect(keepCustomStick({ setTuner: () => true }, { deadZone: 0.14 })).toBe(false);
   });
 });
