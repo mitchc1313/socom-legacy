@@ -11,7 +11,7 @@ import type { StickConfig } from '../look';
 import type { LabResult } from './advice';
 import { flickTrials, TARGET_RADIUS_DEG, TRACK_SPEED_DEG, type FlickTrial, type TargetSize, type TrackSpeed, type Vec2 } from './drills';
 import { FlickMeter, summarizeFlicks, TrackMeter, wrapDeg, type FlickResult } from './measure';
-import { comparisonSettings, LAB_SETTINGS, resolveSetting, stickOfSetting, type LabSettingId } from './settings';
+import { comparisonSettings, LAB_SETTINGS, resolveSetting, stickOfSetting, sweepSticks, type LabSettingId } from './settings';
 import type { LabRun } from './store';
 
 /** The intro before each drill, seconds: the setting named, the stick already on it. */
@@ -22,12 +22,29 @@ export const GAP_S = 0.25;
 export const HOME_EL_DEG = 10;
 
 export type LabDrill = 'flick' | 'track';
-export interface LabStep { setting: LabSettingId; drill: LabDrill }
+/**
+ * A drill on a setting. A sweep's step also carries the stick it runs on -- the setting's own with another of the DEAD ZONE
+ * slider's dead zones (`./settings` `sweepSticks`) -- and the name it goes by.
+ */
+export interface LabStep { setting: LabSettingId; drill: LabDrill; stick?: StickConfig; label?: string }
 
-export function labPlan(run: LabRun, setting: LabSettingId, yours: StickConfig): LabStep[] {
-  if (run === 'compare') return comparisonSettings(yours).flatMap((s) => [{ setting: s, drill: 'flick' as const }, { setting: s, drill: 'track' as const }]);
-  return [{ setting: resolveSetting(setting, yours), drill: run }];
+const both = (setting: LabSettingId, extra: Omit<LabStep, 'setting' | 'drill'> = {}): LabStep[] =>
+  [{ setting, drill: 'flick', ...extra }, { setting, drill: 'track', ...extra }];
+
+/** The steps of a run; `floor` is the page's drift guard on the look stick, below which a sweep tries no dead zone. */
+export function labPlan(run: LabRun, setting: LabSettingId, yours: StickConfig, floor = 0): LabStep[] {
+  if (run === 'compare') return comparisonSettings(yours).flatMap((s) => both(s));
+  const one = resolveSetting(setting, yours);
+  if (run === 'check') return both(one);
+  if (run === 'sweep') {
+    return sweepSticks(stickOfSetting(one, yours), floor).flatMap((e) =>
+      both(one, { stick: e.stick, label: `${LAB_SETTINGS[one].name} · dead zone ${Math.round(e.stick.deadZone * 100)}%` }));
+  }
+  return [{ setting: one, drill: run }];
 }
+
+/** A step's setting under test: the same key for its two drills, another for each of a sweep's dead zones. */
+const keyOf = (step: LabStep): string => (step.stick ? `${step.setting}@${step.stick.deadZone}` : step.setting);
 
 export interface LabStartOptions {
   run: LabRun;
@@ -36,6 +53,8 @@ export interface LabStartOptions {
   speed: TrackSpeed;
   /** The player's own look stick, as stored. */
   yours: StickConfig;
+  /** The page's drift guard on the look stick (0..1): a sweep tries no dead zone under it. */
+  floor?: number;
 }
 
 export interface LabTarget {
@@ -52,6 +71,12 @@ export interface LabView {
   step: number;
   steps: number;
   setting: LabSettingId | null;
+  /** The setting under test by name (a sweep's: with its dead zone), and the stick it runs on; null when none runs. */
+  label: string | null;
+  stick: StickConfig | null;
+  /** The setting under test (0-based) and how many the run has: a check has one, a comparison three or four. */
+  entry: number;
+  entries: number;
   drill: LabDrill | null;
   /** The flick under way (0-based), and of how many. */
   trial: number;
@@ -79,7 +104,8 @@ export class LabSession {
   private size: TargetSize = 'medium';
   private speed: TrackSpeed = 'medium';
   private yours: StickConfig | null = null;
-  private applied: LabSettingId | null = null;
+  private applied: string | null = null;
+  private appliedStick: StickConfig | null = null;
   private introT = 0;
   private paused = false;
   private home: Vec2 | null = null;
@@ -92,17 +118,18 @@ export class LabSession {
   private gapHit = false;
   private track: TrackMeter | null = null;
   private done_: LabResult[] = [];
-  private partial = new Map<LabSettingId, LabResult>();
+  private partial = new Map<string, LabResult>();
 
   constructor(private readonly opts: LabSessionOptions) {}
 
   start(o: LabStartOptions): void {
     if (this.active()) this.stop();
-    this.plan = labPlan(o.run, o.setting, o.yours);
+    this.plan = labPlan(o.run, o.setting, o.yours, o.floor ?? 0);
     this.size = o.size;
     this.speed = o.speed;
     this.yours = o.yours;
     this.applied = null;
+    this.appliedStick = null;
     this.done_ = [];
     this.partial.clear();
     this.lastFlick = null;
@@ -123,7 +150,7 @@ export class LabSession {
 
   /** The stick the run has on now (null when none runs). */
   expectedStick(): StickConfig | null {
-    return this.active() && this.applied && this.yours ? stickOfSetting(this.applied, this.yours) : null;
+    return this.active() ? this.appliedStick : null;
   }
 
   /** The settings finished, each with the drills run on it. */
@@ -137,11 +164,14 @@ export class LabSession {
 
   private radius(): number { return TARGET_RADIUS_DEG[this.size]; }
 
+  private stickOf(step: LabStep): StickConfig { return step.stick ?? stickOfSetting(step.setting, this.yours!); }
+
   private beginStep(): void {
     const step = this.plan[this.stepAt]!;
-    if (step.setting !== this.applied) {
-      this.applied = step.setting;
-      this.opts.applyStick(stickOfSetting(step.setting, this.yours!));
+    if (keyOf(step) !== this.applied) {
+      this.applied = keyOf(step);
+      this.appliedStick = this.stickOf(step);
+      this.opts.applyStick(this.appliedStick);
     }
     this.restartStep();
   }
@@ -225,18 +255,18 @@ export class LabSession {
   }
 
   private finishStep(): void {
-    const step = this.plan[this.stepAt]!;
-    const prev = this.partial.get(step.setting);
+    const step = this.plan[this.stepAt]!, key = keyOf(step);
+    const prev = this.partial.get(key);
     const r: LabResult = {
-      setting: step.setting, stick: stickOfSetting(step.setting, this.yours!), at: Date.now(),
+      setting: step.setting, stick: this.stickOf(step), at: Date.now(),
       flick: step.drill === 'flick' ? summarizeFlicks(this.flicks) : prev?.flick ?? null,
       track: step.drill === 'track' && this.track ? this.track.result() : prev?.track ?? null,
     };
-    this.partial.set(step.setting, r);
+    this.partial.set(key, r);
     const next = this.plan[this.stepAt + 1];
-    if (!next || next.setting !== step.setting) {
+    if (!next || keyOf(next) !== key) {
       this.done_.push(r);
-      this.partial.delete(step.setting);
+      this.partial.delete(key);
     }
     this.stepAt++;
     if (this.stepAt >= this.plan.length) {
@@ -260,9 +290,14 @@ export class LabSession {
       targets.push({ at: this.abs(this.track.target()), radius, state: this.track.on() ? 'on' : 'live' });
     }
     const running = this.active();
+    const keys = [...new Set(this.plan.map(keyOf))];
+    const on = running && step ? step : null;
     return {
       phase: this.phase, step: this.stepAt, steps: this.plan.length,
-      setting: running ? step?.setting ?? null : null, drill: running ? step?.drill ?? null : null,
+      setting: on?.setting ?? null, label: on ? on.label ?? LAB_SETTINGS[on.setting].name : null,
+      stick: on ? this.stickOf(on) : null,
+      entry: on ? keys.indexOf(keyOf(on)) : 0, entries: keys.length,
+      drill: on?.drill ?? null,
       trial: this.phase === 'flick' || this.phase === 'gap' ? this.trialAt : 0, trials: this.trials.length, targets,
       introLeft: this.phase === 'intro' ? Math.max(0, INTRO_S - this.introT) : 0, paused: running && this.paused,
       lastFlick: this.lastFlick,

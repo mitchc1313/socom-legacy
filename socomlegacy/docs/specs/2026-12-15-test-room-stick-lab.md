@@ -48,9 +48,18 @@ gives back the stick the options store (`playOptions.current().stick`). If somet
   A ring not taken in 4 s is a miss.
 - **The tracking drill.** The ring holds still for 1 s, then moves 11.2 s on a fixed path. It turns back seven times,
   bobs 3° up and down, and ends where it began. Its speed is 15, 25 or 40°/s.
-- **A comparison** runs flicks then tracking on RECRUIT, SAILOR and SEAL, plus the player's own setting when it is none
-  of them. A 2.5 s intro names each setting and its figures before its drills start. *Flicks only* and *Tracking only*
-  run one setting. A run on "yours" counts as the preset the player's stick is, if it is one.
+- **The runs.** Every run's drills are the same; the run decides which settings they run on.
+  - *Compare the presets* runs flicks then tracking on RECRUIT, SAILOR and SEAL, plus the player's own setting when it
+    is none of them.
+  - *Check one setting* runs flicks then tracking on the panel's one setting. Its results screen shows this run beside
+    the setting's run before it (*Last time*), so a change can be checked without running all four.
+  - *Dead-zone sweep* (added 2026-12-24) keeps one setting's look speed, acceleration and curve and runs flicks then
+    tracking at several dead zones: the setting's own, and each rung of the lab's ladder (`settings.ts`
+    `SWEEP_SLIDERS`). See *The dead-zone sweep* below.
+  - *Flicks only* and *Tracking only* run one drill on one setting.
+
+  A 2.5 s intro names each setting and its figures before its drills start. A run on "yours" counts as the preset the
+  player's stick is, if it is one.
 - **The measures** (`measure.ts`), from the reticle's aim each frame and the look stick's push (`padRaw` of the merged
   look pair; none without a pad):
   - per flick: time to reach the ring, time to settle on it, and time to take it;
@@ -70,15 +79,44 @@ gives back the stick the options store (`playOptions.current().stick`). If somet
   advice, then to the faster flicks.
 - **What it keeps.** The page's settings (`s2u.stickLab.settings`, `s2u.stickLab.results`) hold the panel's choices and
   each setting's latest numbers, per ring size and tracking speed. A run of one drill keeps that setting's last numbers
-  for the other drill.
+  for the other drill. The latest sweep per ring size and tracking speed is kept apart (`s2u.stickLab.sweeps`), with
+  the setting it ran on and the drift guard it stopped at. *Clear results* forgets both.
+
+## The dead-zone sweep
+
+- **What is the game's own.** Each dead zone is one CONTROLLER OPTIONS' *Dead zone* slider writes. The slider's track is
+  0–100% in the options' 2% step (`modern/settings/model` `SLIDER_STEP_PERCENT`, research 302 section 4). Its watcher
+  writes (position + 2%) / 2 (`@s2u/ui` `stickDeadZoneOfSlider`, `FUN_00389e70`), so a dead zone of 1% to 50% in 1% steps.
+  The watcher clamps the sum at 1, so positions 98% and 100% both write 50%. The rest of the stick is the setting's,
+  unchanged: its gain, power and ramp.
+- **What is the lab's own.** The ladder is slider positions 30, 22, 14, 8 and 4%, dead zones of 16% (SAILOR's and
+  SEAL's), 12, 8, 5 and 3%. A rung within half a percent of the setting's own dead zone is the same and is not run
+  twice. Largest first.
+- **The drift guard.** The page's own dead zone on the look stick (*Right stick dead zone (this browser)*, a browser
+  adaptation, default 5%) zeroes any push shorter than it before the game reads the stick. A game dead zone under it
+  would start no sooner than the guard. So the sweep tries no rung under the guard, and says so.
+  - With no controller read, the sweep refuses (`STICK_LAB_SWEEP_NEEDS_PAD`): the dead zone only acts on a stick.
+  - With a guard above every rung, it refuses and names the guard.
+- **The suggestion** uses the same ranks as the comparison, over the sweep's rows. It also says whether dead zones
+  smaller than the pick did better. When the pick is the smallest tried and the guard cut the ladder, it says the guard
+  stopped it going lower.
+- **Using it.** *Use dead zone N% (CUSTOM)* saves the pick through the options' own store (`keepCustomStick`). It writes
+  the slider tuners, then `stick_preset` CUSTOM, whose apply keeps the stored sliders.
+  - On a preset, it writes all three: the preset's own *Look speed* and *Acceleration* (`stickTunersOfPreset`) and the
+    new *Dead zone*.
+  - On the player's own CUSTOM stick, it writes the *Dead zone* alone. It refuses if that stick changed since the sweep.
+  - A refused save says where to set it by hand.
+  - When the pick is the setting's own dead zone, there is nothing to save, or *Use SEAL* when SEAL is not the player's
+    preset.
 
 ## How to open it
 
 - **Training menu** (F4; on a pad, hold Select and press Start; on a touch screen, the *Training* button): the *Stick lab*
   entry, before *Zombies*, starts a run with the panel's choices. One mode runs at a time: the lab's start stops the
   range, grenade practice and zombies, and any of those starting stops the lab and says which one did.
-- **Side panel:** the *Stick lab* section sets the run, the setting for one drill, the ring size and the tracking speed.
-  It has *Start*, *Results* and *Clear results*, and lists what each preset does to the look stick.
+- **Side panel:** the *Stick lab* section sets the run, the setting for a check, a sweep or one drill, the ring size and
+  the tracking speed. For a sweep it lists the dead zones the run will try. It has *Start*, *Results* and *Clear
+  results*, and lists what each preset does to the look stick. *Results* shows the comparison and the latest sweep.
 
 The results screen opens at the end of a run. While it is open it owns the pad and the keys, as the Training menu does:
 `padFrame` counts it as a screen over the game (`labOwns`). The d-pad or the arrows move between its buttons, Cross or
@@ -90,14 +128,17 @@ interrupted drill from its intro, so no drill is measured across a gap.
 ## Evidence
 
 - **Unit tests** (vitest):
-  - `test/stickLab/settings.test.ts`: the presets are `lookStickOf`'s, and the figures in the table above;
+  - `test/stickLab/settings.test.ts`: the presets are `lookStickOf`'s, the figures in the table above, the *Dead zone*
+    slider's map both ways, and the sweep's ladder against the drift guard;
   - `test/stickLab/drills.test.ts`: the fixed layouts and the tracking path;
   - `test/stickLab/measure.test.ts`: flick and tracking measures over scripted aims;
-  - `test/stickLab/advice.test.ts`: each rule and the suggestion;
-  - `test/stickLab/store.test.ts`: what is kept, and junk dropped;
-  - `test/stickLab/session.test.ts`: the plan, a whole comparison driven by a simulated aimer, pause and stop;
-  - `test/stickLab/mode.test.ts` (jsdom): the refusals, the preset put on and given back, the rings in a three.js
-    scene, the results screen's pad and keys, saving through `keepPreset`;
+  - `test/stickLab/advice.test.ts`: each rule, the suggestion and the sweep's pick;
+  - `test/stickLab/store.test.ts`: what is kept (the sweep too), and junk dropped;
+  - `test/stickLab/session.test.ts`: the plan (check and sweep too), a whole comparison and a whole sweep driven by a
+    simulated aimer, pause and stop;
+  - `test/stickLab/mode.test.ts` (jsdom): the refusals (the sweep's too), the preset put on and given back, the rings in
+    a three.js scene, the results screen's pad and keys, a check against its last run, a whole sweep, saving through
+    `keepPreset` and `keepCustomStick`;
   - `test/training/modes.test.ts`: the Training entry.
 - **Wiring pins:** `test/training/wiring.test.ts`, plus `test/matchMount.test.ts` and `test/matchArmory.test.ts` for
   `padFrame`'s menu line.

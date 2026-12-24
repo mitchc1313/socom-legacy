@@ -37,7 +37,7 @@ import { ZombieDeath } from './zombies/death';
 import { installAimTrainer } from './aimTrainer/mode';
 import { installGrenadePractice, type GrenadePractice } from './grenadePractice/mode';
 import { installTrainingMenu, type TrainingMenu } from './training/menu';
-import { installStickLab } from './stickLab/mode';
+import { installStickLab, keepCustomStick } from './stickLab/mode';
 import { cardOptionStore } from './modern/settings/store';
 import { trainingModes } from './training/modes';
 import { OfflineHold } from './testroomOfflineHold';
@@ -71,7 +71,7 @@ import { campaignEntry, campaignInstrumentOn, campaignStand, campaignStemOf, typ
 import { PageSession, sessionKeyFor } from './net/session';
 import { corpseShownS, DEATH_CLIPS, FLINCH_CLIPS } from './net/deaths';
 import { explosionShake } from './look';
-import { mergeInput, noInput, PadWatch, padInput, padRaw, pressedSince, type Input } from './gamepad';
+import { mergeInput, noInput, PAD_DEAD_ZONE, PadWatch, padInput, padRaw, pressedSince, type Input } from './gamepad';
 import { storeOf } from './mobileTip';
 import { exchangeTaps, mountTip, mountTouch, promptDeviceOf, readsPad } from './matchTouch';
 import { seatClaimDeviceOf } from './seatClaim';
@@ -1545,6 +1545,8 @@ const stickLab = REPLAY_WORLD ? null : installStickLab({
     yours: () => playOptions.current().stick,
   },
   keepPreset: (n) => cardOptionStore().setStickPreset?.(n) === true,
+  keepCustom: (sliders) => keepCustomStick(cardOptionStore(), sliders),
+  driftGuard: () => (readsPad(gamePad) ? padMerged.lookZone ?? PAD_DEAD_ZONE : null),
   ready: () => walk.mode() === 'walk' && !walk.isDead(),
   inMatch: () => net !== null && solo === null,
   paused: () => fly.inputSuspended(),

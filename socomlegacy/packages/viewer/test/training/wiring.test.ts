@@ -59,6 +59,9 @@ it('the stick lab (STICK_LAB_ADAPTATION): mounted beside the range, never in a r
   expect(mount).toContain('keepPreset: (n) => cardOptionStore().setStickPreset?.(n) === true,');
   expect(mount).toContain('inMatch: () => net !== null && solo === null,');
   expect(mount).toContain('paused: () => fly.inputSuspended(),');
+  // the sweep: the look stick's own drift guard (the zone `padRaw` undoes), and a CUSTOM stick saved as the options' sliders are
+  expect(mount).toContain('driftGuard: () => (readsPad(gamePad) ? padMerged.lookZone ?? PAD_DEAD_ZONE : null),');
+  expect(mount).toContain('keepCustom: (sliders) => keepCustomStick(cardOptionStore(), sliders),');
 });
 
 it('the stick lab: its results screen reads the pad after the Training menu and owns it as a screen does; its frame before the draw', () => {

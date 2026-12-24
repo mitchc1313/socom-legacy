@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { RIGHT_STICK } from '../../src/look';
+import { lookStickOf, RIGHT_STICK } from '../../src/look';
 import type { LabResult } from '../../src/stickLab/advice';
 import {
-  DEFAULT_LAB_CHOICES, keepResults, readLabChoices, readResults, resultsKey, STICK_LAB_RESULTS_KEY, STICK_LAB_SETTINGS_KEY, writeLabChoices,
+  clearResults, DEFAULT_LAB_CHOICES, keepResults, keepSweep, LAB_RUN_ORDER, readLabChoices, readResults, readSweep, resultsKey,
+  STICK_LAB_RESULTS_KEY, STICK_LAB_SETTINGS_KEY, STICK_LAB_SWEEPS_KEY, writeLabChoices, type SweepRecord,
 } from '../../src/stickLab/store';
 
 /** What the stick lab keeps on the device (the page's settings): its choices and each setting's latest numbers. */
@@ -70,5 +71,52 @@ describe('the kept results', () => {
     expect(readResults(s, 'medium', 'medium').map((r) => r.setting)).toEqual(['recruit']);
     s.set(STICK_LAB_RESULTS_KEY, '[1,2]');
     expect(readResults(s, 'medium', 'medium')).toEqual([]);
+  });
+});
+
+describe('the runs', () => {
+  it('a one-setting check and a dead-zone sweep beside the comparison and the single drills', () => {
+    expect(LAB_RUN_ORDER).toEqual(['compare', 'check', 'sweep', 'flick', 'track']);
+    const s = memory();
+    for (const run of ['check', 'sweep'] as const) {
+      s.set(STICK_LAB_SETTINGS_KEY, JSON.stringify({ run }));
+      expect(readLabChoices(s).run).toBe(run);
+    }
+  });
+});
+
+describe('the kept sweep', () => {
+  const seal = lookStickOf(2, null);
+  const row = (deadZone: number): LabResult => ({
+    setting: 'seal', stick: { ...seal, deadZone }, at: 5, flick: null,
+    track: { seconds: 11.2, onTargetShare: 0.5, meanErrorDeg: 1, leadDeg: -0.2 },
+  });
+  const record = (): SweepRecord => ({ base: 'seal', baseStick: seal, floor: 0.05, results: [row(0.16), row(0.12)], at: 9 });
+
+  it('round-trips, per ring size and tracking speed', () => {
+    const s = memory();
+    expect(readSweep(s, 'medium', 'medium')).toBeNull();
+    keepSweep(s, 'medium', 'medium', record());
+    expect(readSweep(s, 'medium', 'medium')).toEqual(record());
+    expect(readSweep(s, 'small', 'medium')).toBeNull();
+  });
+
+  it('a row that is junk is dropped; a record without its base is none', () => {
+    const s = memory();
+    s.set(STICK_LAB_SWEEPS_KEY, JSON.stringify({ [resultsKey('medium', 'medium')]: { ...record(), results: [row(0.16), { setting: 'seal' }, 7] } }));
+    expect(readSweep(s, 'medium', 'medium')!.results).toEqual([row(0.16)]);
+    s.set(STICK_LAB_SWEEPS_KEY, JSON.stringify({ [resultsKey('medium', 'medium')]: { ...record(), base: 'nobody' } }));
+    expect(readSweep(s, 'medium', 'medium')).toBeNull();
+    s.set(STICK_LAB_SWEEPS_KEY, '{oops');
+    expect(readSweep(s, 'medium', 'medium')).toBeNull();
+  });
+
+  it('Clear results forgets the sweep of that ring size and speed too', () => {
+    const s = memory();
+    keepSweep(s, 'medium', 'medium', record());
+    keepSweep(s, 'small', 'fast', record());
+    clearResults(s, 'medium', 'medium');
+    expect(readSweep(s, 'medium', 'medium')).toBeNull();
+    expect(readSweep(s, 'small', 'fast')).not.toBeNull();
   });
 });

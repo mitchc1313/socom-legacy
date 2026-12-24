@@ -10,15 +10,20 @@
  * it there). What it never does: move the view, change the look law, add a curve, a speed or a zone the original does
  * not have, or touch the game's HUD. The rings are its own drawing, over the world; the numbers its own reading.
  */
+import { STICK_PRESET_CUSTOM, stickTunersOfPreset } from '@s2u/ui';
 import { CircleGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, type Object3D } from 'three';
 import { RIGHT_STICK, type StickConfig } from '../look';
-import { adviceOf, recommend, type LabResult } from './advice';
+import { adviceOf, recommend, recommendDeadZone, type LabResult } from './advice';
 import { TARGET_RADIUS_DEG, TARGET_SIZE_ORDER, TRACK_SECONDS, TRACK_SPEED_DEG, TRACK_SPEED_ORDER, type TargetSize, type TrackSpeed, type Vec2 } from './drills';
 import { azElOf, dirOf, wrapDeg, type FlickResult } from './measure';
 import { LabSession, type LabView } from './session';
-import { LAB_SETTING_ORDER, LAB_SETTINGS, presetOfStick, sameStick, stickFacts, stickOfSetting, turnOfPush, type LabSettingId } from './settings';
 import {
-  clearResults, keepResults, LAB_RUN_NAMES, LAB_RUN_ORDER, readLabChoices, readResults, writeLabChoices, type LabChoices,
+  LAB_SETTING_ORDER, LAB_SETTINGS, presetOfStick, resolveSetting, sameStick, sliderOfDeadZone, stickFacts, stickOfSetting, SWEEP_SLIDERS,
+  deadZoneOfSlider, sweepSticks, turnOfPush, type LabSettingId,
+} from './settings';
+import {
+  clearResults, keepResults, keepSweep, LAB_RUN_NAMES, LAB_RUN_ORDER, readLabChoices, readResults, readSweep, writeLabChoices,
+  type LabChoices, type SweepRecord,
 } from './store';
 
 export const STICK_LAB_ADAPTATION =
@@ -27,6 +32,31 @@ export const STICK_LAB_ADAPTATION =
 
 export const STICK_LAB_IN_MATCH = 'The stick lab runs in the offline test room only. Leave the match first.';
 export const STICK_LAB_NEEDS_WALK = 'The stick lab starts on foot. Press Play, then open Training (F4).';
+export const STICK_LAB_SWEEP_NEEDS_PAD = 'The dead-zone sweep needs a controller: the dead zone only acts on a stick. Connect one and move a stick, then start again.';
+/** The page's own drift-guard row, in the button mapping screen (`../console/render/remap` `PAD_DEAD_ZONE_LABELS`). */
+const GUARD_ROW = '"Right stick dead zone (this browser)" in the button mapping screen';
+/** A sweep refused: the drift guard is above every rung of the ladder. */
+export function stickLabSweepBelowGuard(guard: number): string {
+  return `Your browser drift guard (${Math.round(guard * 100)}%) is above every dead zone the sweep tries: lower ${GUARD_ROW} first.`;
+}
+
+/** The options' store as `keepCustomStick` uses it (`../modern/settings/store` `cardOptionStore`). */
+export interface CustomStickStore {
+  setTuner(name: string, value: number): boolean;
+  setStickPreset?(value: number): boolean;
+}
+
+/**
+ * A CUSTOM look stick saved the way CONTROLLER OPTIONS' own sliders save it: each slider given written to its tuner
+ * (`STICK_SENSITIVITY`, `STICK_INERTIA`, `STICK_DEADZONE`, 0..1), then `stick_preset` CUSTOM -- whose apply keeps the
+ * stored sliders (`setStickPreset`, `FUN_0027b790` under CUSTOM writes none). A write refused stops it before CUSTOM.
+ */
+export function keepCustomStick(store: CustomStickStore, sliders: { sensitivity?: number; inertia?: number; deadZone: number }): boolean {
+  if (!store.setStickPreset) return false;
+  const writes: [string, number | undefined][] = [['STICK_SENSITIVITY', sliders.sensitivity], ['STICK_INERTIA', sliders.inertia], ['STICK_DEADZONE', sliders.deadZone]];
+  for (const [tuner, value] of writes) if (value !== undefined && !store.setTuner(tuner, value)) return false;
+  return store.setStickPreset(STICK_PRESET_CUSTOM);
+}
 
 type V3 = readonly [number, number, number];
 interface Store { get(key: string): string | null; set(key: string, value: string): unknown }
@@ -46,6 +76,13 @@ export interface StickLabDeps {
   };
   /** Save a `stick_preset` (0..2) as the options' own choice does; false if refused. */
   keepPreset?(preset: number): boolean;
+  /**
+   * Save a CUSTOM stick as CONTROLLER OPTIONS' own sliders do: each slider given (0..1: `STICK_SENSITIVITY`,
+   * `STICK_INERTIA`, `STICK_DEADZONE`) written, then `stick_preset` CUSTOM; false if refused.
+   */
+  keepCustom?(sliders: { sensitivity?: number; inertia?: number; deadZone: number }): boolean;
+  /** The page's drift guard on the look stick (0..1: the pad's own browser dead zone), null with no pad read. */
+  driftGuard?(): number | null;
   /** On foot and alive. */
   ready(): boolean;
   /** A networked match (online, a replay). */
@@ -136,9 +173,10 @@ export function installStickLab(deps: StickLabDeps): StickLab {
   panel.innerHTML = `<h3>Stick lab</h3>
 <p class="sl-note">Find your look-stick setting. While it runs it puts the game's own stick presets (CONTROLLER OPTIONS) on the stick in turn, measures what your view does on fixed drills, then gives yours back. Not part of the original game.</p>
 <label>Run <select id="stick-lab-run">${options(LAB_RUN_ORDER, (r) => LAB_RUN_NAMES[r])}</select></label>
-<label>Setting for one drill <select id="stick-lab-setting">${options(LAB_SETTING_ORDER, (s) => (s === 'yours' ? 'Yours (as stored)' : name(s)))}</select></label>
+<label>Setting (check, sweep, one drill) <select id="stick-lab-setting">${options(LAB_SETTING_ORDER, (s) => (s === 'yours' ? 'Yours (as stored)' : name(s)))}</select></label>
 <label>Ring size <select id="stick-lab-size">${options(TARGET_SIZE_ORDER, (s) => `${s[0]!.toUpperCase()}${s.slice(1)} (${TARGET_RADIUS_DEG[s]}°)`)}</select></label>
 <label>Tracking speed <select id="stick-lab-speed">${options(TRACK_SPEED_ORDER, (s) => `${s[0]!.toUpperCase()}${s.slice(1)} (${TRACK_SPEED_DEG[s]}°/s)`)}</select></label>
+<p class="sl-note sl-sweep"></p>
 <div class="sl-buttons"><button type="button" id="stick-lab-start">Start</button><button type="button" id="stick-lab-show">Results</button><button type="button" id="stick-lab-clear">Clear results</button></div>
 <output id="stick-lab-status" aria-live="polite"></output>
 <p class="sl-note">What each preset does to the look stick:</p>
@@ -148,7 +186,7 @@ export function installStickLab(deps: StickLabDeps): StickLab {
   const runSel = $<HTMLSelectElement>('#stick-lab-run'), settingSel = $<HTMLSelectElement>('#stick-lab-setting');
   const sizeSel = $<HTMLSelectElement>('#stick-lab-size'), speedSel = $<HTMLSelectElement>('#stick-lab-speed');
   const startBtn = $<HTMLButtonElement>('#stick-lab-start'), status = $<HTMLOutputElement>('#stick-lab-status');
-  const yoursLine = $<HTMLElement>('.sl-yours');
+  const yoursLine = $<HTMLElement>('.sl-yours'), sweepLine = $<HTMLElement>('.sl-sweep');
   {
     const facts = $<HTMLTableElement>('#stick-lab-facts');
     const head = facts.insertRow();
@@ -281,12 +319,13 @@ export function installStickLab(deps: StickLabDeps): StickLab {
   screen.setAttribute('role', 'dialog');
   screen.setAttribute('aria-label', 'Stick lab results');
   screen.innerHTML = `<div class="sl-box"><h2>STICK LAB · RESULTS</h2><p class="sl-sub"></p><div class="sl-table"></div><div class="sl-advice"></div>
-<p class="sl-rec"></p><div class="sl-buttons"></div><output class="sl-note" aria-live="polite"></output>
+<p class="sl-rec"></p><div class="sl-extra"></div><div class="sl-buttons"></div><output class="sl-note" aria-live="polite"></output>
 <p class="sl-hint">Pad: d-pad, Cross, Circle closes · Keys: arrows, Enter, Esc closes · Not part of the original game.</p></div>`;
   document.body.append(screen);
   const scrSub = screen.querySelector('.sl-sub') as HTMLElement, scrTable = screen.querySelector('.sl-table') as HTMLElement;
   const scrAdvice = screen.querySelector('.sl-advice') as HTMLElement, scrRec = screen.querySelector('.sl-rec') as HTMLElement;
   const scrButtons = screen.querySelector('.sl-buttons') as HTMLElement, scrNote = screen.querySelector('.sl-note') as HTMLElement;
+  const scrTitle = screen.querySelector('h2') as HTMLElement, scrExtra = screen.querySelector('.sl-extra') as HTMLElement;
   screen.addEventListener('click', (e) => { if (e.target === screen) closeResults(); });
   let focusAt = 0;
   const buttons = (): HTMLButtonElement[] => [...scrButtons.querySelectorAll('button')];
@@ -297,31 +336,37 @@ export function installStickLab(deps: StickLabDeps): StickLab {
     bs[focusAt]!.focus();
   };
 
-  const resultsTable = (results: readonly LabResult[]): HTMLTableElement => {
-    const cols: { head: string; value: (r: LabResult) => number | null; text: (r: LabResult) => string; better?: 'low' | 'high' }[] = [
-      { head: 'Top turn', value: () => null, text: (r) => `${deg(stickFacts(r.stick).topTurnDeg)}/s` },
-      { head: 'Dead zone', value: () => null, text: (r) => pct(r.stick.deadZone) },
-      { head: 'Flick time', value: (r) => r.flick?.meanAcquireS ?? null, text: (r) => (r.flick ? `${secs(r.flick.meanAcquireS)} (${r.flick.acquired}/${r.flick.trials})` : '-'), better: 'low' },
-      { head: 'Big turns', value: (r) => r.flick?.bands.large.meanAcquireS ?? null, text: (r) => secs(r.flick?.bands.large.meanAcquireS ?? null), better: 'low' },
-      { head: 'Small: past ring', value: (r) => r.flick?.bands.small.meanOvershootPct ?? null, text: (r) => pct(r.flick?.bands.small.meanOvershootPct ?? null), better: 'low' },
-      { head: 'Corrections', value: (r) => r.flick?.bands.small.meanReversals ?? null, text: (r) => (r.flick?.bands.small.meanReversals ?? null)?.toFixed(1) ?? '-', better: 'low' },
-      { head: 'Stick→view', value: (r) => r.flick?.meanStickLagS ?? null, text: (r) => secs(r.flick?.meanStickLagS ?? null), better: 'low' },
-      { head: 'Tracking on ring', value: (r) => r.track?.onTargetShare ?? null, text: (r) => pct(r.track?.onTargetShare ?? null), better: 'high' },
-      { head: 'Ahead (−behind)', value: () => null, text: (r) => (r.track ? `${r.track.leadDeg >= 0 ? '+' : '−'}${Math.abs(r.track.leadDeg).toFixed(1)}°` : '-') },
+  /** A row of a results table: its name, its numbers, and (a sweep's) the DEAD ZONE slider's position for its dead zone. */
+  interface Row { label: string; r: LabResult; slider?: number }
+  const resultsTable = (rows: readonly Row[]): HTMLTableElement => {
+    const sweep = rows.some((x) => x.slider !== undefined);
+    type Col = { head: string; value: (r: LabResult) => number | null; text: (x: Row) => string; better?: 'low' | 'high' };
+    const cols: Col[] = [
+      ...(sweep ? [{ head: 'Dead zone slider', value: () => null, text: (x: Row) => `${x.slider}%` }] : [
+        { head: 'Top turn', value: () => null, text: (x: Row) => `${deg(stickFacts(x.r.stick).topTurnDeg)}/s` },
+        { head: 'Dead zone', value: () => null, text: (x: Row) => pct(x.r.stick.deadZone) },
+      ]),
+      { head: 'Flick time', value: (r) => r.flick?.meanAcquireS ?? null, text: ({ r }) => (r.flick ? `${secs(r.flick.meanAcquireS)} (${r.flick.acquired}/${r.flick.trials})` : '-'), better: 'low' },
+      { head: 'Big turns', value: (r) => r.flick?.bands.large.meanAcquireS ?? null, text: ({ r }) => secs(r.flick?.bands.large.meanAcquireS ?? null), better: 'low' },
+      { head: 'Small: past ring', value: (r) => r.flick?.bands.small.meanOvershootPct ?? null, text: ({ r }) => pct(r.flick?.bands.small.meanOvershootPct ?? null), better: 'low' },
+      { head: 'Corrections', value: (r) => r.flick?.bands.small.meanReversals ?? null, text: ({ r }) => (r.flick?.bands.small.meanReversals ?? null)?.toFixed(1) ?? '-', better: 'low' },
+      { head: 'Stick→view', value: (r) => r.flick?.meanStickLagS ?? null, text: ({ r }) => secs(r.flick?.meanStickLagS ?? null), better: 'low' },
+      { head: 'Tracking on ring', value: (r) => r.track?.onTargetShare ?? null, text: ({ r }) => pct(r.track?.onTargetShare ?? null), better: 'high' },
+      { head: 'Ahead (−behind)', value: () => null, text: ({ r }) => (r.track ? `${r.track.leadDeg >= 0 ? '+' : '−'}${Math.abs(r.track.leadDeg).toFixed(1)}°` : '-') },
     ];
     const t = document.createElement('table');
     const head = t.createTHead().insertRow();
-    for (const h of ['Setting', ...cols.map((c) => c.head)]) { const th = document.createElement('th'); th.textContent = h; head.append(th); }
+    for (const h of [sweep ? 'Dead zone' : 'Setting', ...cols.map((c) => c.head)]) { const th = document.createElement('th'); th.textContent = h; head.append(th); }
     const body = t.createTBody();
-    for (const r of results) {
+    for (const x of rows) {
       const row = body.insertRow();
-      row.insertCell().textContent = name(r.setting);
+      row.insertCell().textContent = x.label;
       for (const c of cols) {
         const cell = row.insertCell();
-        cell.textContent = c.text(r);
-        const v = c.value(r);
-        if (c.better && v !== null && results.length > 1) {
-          const all = results.map(c.value).filter((x): x is number => x !== null);
+        cell.textContent = c.text(x);
+        const v = c.value(x.r);
+        if (c.better && v !== null && rows.length > 1) {
+          const all = rows.map((y) => c.value(y.r)).filter((y): y is number => y !== null);
           if (v === (c.better === 'low' ? Math.min(...all) : Math.max(...all))) cell.className = 'best';
         }
       }
@@ -329,47 +374,141 @@ export function installStickLab(deps: StickLabDeps): StickLab {
     return t;
   };
 
-  let shown: LabResult[] = [];
-  const openResults = (message = ''): void => {
-    document.exitPointerLock?.();
-    shown = readResults(deps.settings, choices.size, choices.speed);
-    scrSub.textContent = `Ring size ${TARGET_RADIUS_DEG[choices.size]}° · tracking at ${TRACK_SPEED_DEG[choices.speed]}°/s · the latest run of each setting`;
-    scrTable.replaceChildren(shown.length ? resultsTable(shown) : document.createTextNode('No results yet for this ring size and tracking speed: run the comparison.'));
-    scrAdvice.replaceChildren(...shown.flatMap((r) => {
-      const h = document.createElement('h4');
-      h.textContent = name(r.setting);
-      const ul = document.createElement('ul');
-      for (const a of adviceOf(r.flick, r.track, TARGET_RADIUS_DEG[choices.size])) { const li = document.createElement('li'); li.textContent = a.text; ul.append(li); }
-      return [h, ul];
-    }));
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text: string, cls = ''): HTMLElementTagNameMap[K] => {
+    const e = document.createElement(tag);
+    e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  };
+  const adviceList = (r: LabResult): HTMLUListElement => {
+    const ul = document.createElement('ul');
+    for (const a of adviceOf(r.flick, r.track, TARGET_RADIUS_DEG[choices.size])) ul.append(el('li', a.text));
+    return ul;
+  };
+  const drillsLine = (): string => `ring size ${TARGET_RADIUS_DEG[choices.size]}° · tracking at ${TRACK_SPEED_DEG[choices.speed]}°/s`;
+  /** Where a CUSTOM dead zone is set by hand: CONTROLLER OPTIONS, from the setting's own sliders. */
+  const whereToSet = (base: LabSettingId, slider: number): string =>
+    `in OPTIONS → CONTROLLER OPTIONS choose ${base === 'yours' ? 'CUSTOM' : `${name(base)}, then CUSTOM (it starts from ${name(base)}'s sliders)`}, and set Dead zone to ${slider}%.`;
+
+  type Button = { text: string; cls: string; act: () => void };
+  /** A preset saved as the options' own choice does, with what to do if it did not take. */
+  const usePreset = (pick: Exclude<LabSettingId, 'yours'>): Button => ({
+    text: `Use ${name(pick)}`, cls: 'stick-lab-pick', act: () => {
+      const ok = deps.keepPreset?.(LAB_SETTINGS[pick].preset!) === true;
+      if (!ok) { scrNote.textContent = `Could not save it here: choose ${name(pick)} as the stick preset in OPTIONS → CONTROLLER OPTIONS.`; return; }
+      const took = presetOfStick(deps.stick.yours()) === pick;
+      scrNote.textContent = `${name(pick)} is now your stick preset.${took ? '' : ' If the stick still feels the same, choose it in OPTIONS → CONTROLLER OPTIONS too.'}`;
+      renderPanel();
+    },
+  });
+
+  /** The comparison of each setting's latest numbers, a suggestion, and a button to use it. */
+  const compareSection = (): Button[] => {
+    const shown = readResults(deps.settings, choices.size, choices.speed);
+    scrSub.textContent = `${drillsLine()} · the latest run of each setting`;
+    scrTable.replaceChildren(shown.length ? resultsTable(shown.map((r) => ({ label: name(r.setting), r }))) : document.createTextNode('No results yet for this ring size and tracking speed: run the comparison.'));
+    scrAdvice.replaceChildren(...shown.flatMap((r) => [el('h4', name(r.setting)), adviceList(r)]));
     const rec = recommend(shown, TARGET_RADIUS_DEG[choices.size]);
     const yours = presetOfStick(deps.stick.yours());
-    const bs: HTMLButtonElement[] = [];
-    const button = (text: string, cls: string, act: () => void): void => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = cls;
-      b.textContent = text;
-      b.addEventListener('click', act);
-      bs.push(b);
-    };
-    if (!rec) scrRec.textContent = shown.length === 1 ? 'Run the comparison to see the presets side by side.' : '';
-    else if (rec.best === 'yours') scrRec.textContent = `Suggested: keep your own setting. ${rec.why}`;
-    else if (rec.best === yours) scrRec.textContent = `Suggested: ${rec.why} It is already your stick preset.`;
+    if (!rec) { scrRec.textContent = shown.length === 1 ? 'Run the comparison to see the presets side by side.' : ''; return []; }
+    if (rec.best === 'yours') { scrRec.textContent = `Suggested: keep your own setting. ${rec.why}`; return []; }
+    if (rec.best === yours) { scrRec.textContent = `Suggested: ${rec.why} It is already your stick preset.`; return []; }
+    scrRec.textContent = `Suggested: ${rec.why}`;
+    return [usePreset(rec.best)];
+  };
+
+  /** One setting's run beside its run before, and what it says about this one. */
+  const singleSection = (one: { result: LabResult; before: LabResult | null }): Button[] => {
+    const { result: r, before } = one, f = stickFacts(r.stick);
+    scrSub.textContent = `${name(r.setting)} (dead zone ${pct(f.deadZone)}, top turn ${deg(f.topTurnDeg)}/s) · ${drillsLine()}`;
+    scrTable.replaceChildren(resultsTable([{ label: 'This run', r }, ...(before ? [{ label: 'Last time', r: before }] : [])]));
+    scrAdvice.replaceChildren(adviceList(r));
+    if (!before) scrRec.textContent = `The first check of ${name(r.setting)} at this ring size and tracking speed: check it again after a change to see the difference.`;
     else {
-      scrRec.textContent = `Suggested: ${rec.why}`;
-      const pick = rec.best, preset = LAB_SETTINGS[pick].preset!;
-      button(`Use ${name(pick)}`, 'stick-lab-pick', () => {
-        const ok = deps.keepPreset?.(preset) === true;
-        if (!ok) { scrNote.textContent = `Could not save it here: choose ${name(pick)} as the stick preset in OPTIONS → CONTROLLER OPTIONS.`; return; }
-        const took = presetOfStick(deps.stick.yours()) === pick;
-        scrNote.textContent = `${name(pick)} is now your stick preset.${took ? '' : ' If the stick still feels the same, choose it in OPTIONS → CONTROLLER OPTIONS too.'}`;
-        renderPanel();
-      });
+      const parts: string[] = [];
+      if (r.flick && before.flick) parts.push(`flicks ${secs(r.flick.meanAcquireS)} (last time ${secs(before.flick.meanAcquireS)})`);
+      if (r.track && before.track) parts.push(`on the tracking ring ${pct(r.track.onTargetShare)} (last time ${pct(before.track.onTargetShare)})`);
+      const other = sameStick(r.stick, before.stick) ? '' : ` Last time ran on another stick (dead zone ${pct(before.stick.deadZone)}, top turn ${deg(stickFacts(before.stick).topTurnDeg)}/s).`;
+      scrRec.textContent = `${parts.length ? `This run against last time: ${parts.join('; ')}.` : 'Last time ran the other drill.'}${other}`;
     }
-    button('Run again', 'stick-lab-again', () => { closeResults(); start(); });
-    button('Close', 'stick-lab-close', () => closeResults());
-    scrButtons.replaceChildren(...bs);
+    const pick = r.setting;
+    return pick !== 'yours' && presetOfStick(deps.stick.yours()) !== pick ? [usePreset(pick)] : [];
+  };
+
+  /** A sweep's rows, its pick, and a button to save that dead zone as the options' own CUSTOM sliders would. */
+  const sweepSection = (rec: SweepRecord, into: { sub: HTMLElement; table: HTMLElement; rec: HTMLElement }): Button[] => {
+    const own = (r: LabResult): boolean => Math.abs(r.stick.deadZone - rec.baseStick.deadZone) < 0.005;
+    const baseName = rec.base === 'yours' ? 'your CUSTOM setting' : name(rec.base);
+    into.sub.textContent = `${rec.base === 'yours' ? 'Your CUSTOM setting\'s' : `${name(rec.base)}'s`} look speed and acceleration at each dead zone · ${drillsLine()}${rec.floor > 0 ? ` · your drift guard ${pct(rec.floor)}` : ''}`;
+    const rows = rec.results.map((r) => ({ label: `${pct(r.stick.deadZone)}${own(r) ? ' (now)' : ''}`, r, slider: sliderOfDeadZone(r.stick.deadZone) }));
+    into.table.replaceChildren(rows.length ? resultsTable(rows) : document.createTextNode('No dead zone finished.'));
+    const pick = recommendDeadZone(rec.results, TARGET_RADIUS_DEG[choices.size]);
+    if (!pick) { into.rec.textContent = 'Run the sweep to the end to compare dead zones.'; return []; }
+    const best = rec.results[pick.index]!, slider = sliderOfDeadZone(best.stick.deadZone);
+    const cut = SWEEP_SLIDERS.some((p) => deadZoneOfSlider(p) < rec.floor - 1e-6);
+    const lower = pick.smallest && cut ? ` Your drift guard (${pct(rec.floor)}) kept the sweep from going lower: lower ${GUARD_ROW} to try smaller ones.` : '';
+    into.rec.textContent = `Suggested: ${pick.why}${lower}`;
+    if (own(best)) {
+      if (rec.base === 'yours' || presetOfStick(deps.stick.yours()) === rec.base) { into.rec.textContent += ` That is ${baseName} as it is already.`; return []; }
+      into.rec.textContent += ` That is ${name(rec.base)} as it is.`;
+      return [usePreset(rec.base as Exclude<LabSettingId, 'yours'>)];
+    }
+    into.rec.textContent += ` Its Dead zone slider: ${slider}%.`;
+    return [{
+      text: `Use dead zone ${pct(best.stick.deadZone)} (CUSTOM)`, cls: 'stick-lab-use-dz', act: () => {
+        const where = whereToSet(rec.base, slider), deadZone = Math.fround(slider / 100);
+        let ok: boolean;
+        if (rec.base === 'yours') {
+          if (!sameStick({ ...deps.stick.yours(), deadZone: 0 }, { ...rec.baseStick, deadZone: 0 })) {
+            scrNote.textContent = `Your CUSTOM setting changed since this sweep: run the sweep again, or ${where}`;
+            return;
+          }
+          ok = deps.keepCustom?.({ deadZone }) === true;
+        } else {
+          const t = stickTunersOfPreset(LAB_SETTINGS[rec.base].preset!);
+          ok = deps.keepCustom?.({ sensitivity: t.sensitivity, inertia: t.inertia, deadZone }) === true;
+        }
+        if (!ok) { scrNote.textContent = `Could not save it here: ${where}`; return; }
+        const took = Math.abs(deps.stick.yours().deadZone - best.stick.deadZone) < 0.005;
+        scrNote.textContent = `Saved: CUSTOM with ${rec.base === 'yours' ? 'your' : `${name(rec.base)}'s`} look speed and acceleration, dead zone ${pct(best.stick.deadZone)} (Dead zone slider ${slider}%).${took ? '' : ` If the stick still feels the same, ${where}`}`;
+        renderPanel();
+      },
+    }];
+  };
+
+  /** The run that finished last, for the check's screen: its result and the setting's numbers before it. */
+  let lastSingle: { result: LabResult; before: LabResult | null } | null = null;
+  type ResultsView = 'all' | 'single' | 'sweep';
+  const openResults = (view: ResultsView = 'all', message = ''): void => {
+    document.exitPointerLock?.();
+    const sweep = readSweep(deps.settings, choices.size, choices.speed);
+    let bs: Button[] = [];
+    scrExtra.replaceChildren();
+    scrAdvice.replaceChildren();
+    if (view === 'single' && lastSingle) {
+      scrTitle.textContent = 'STICK LAB · CHECK';
+      bs = singleSection(lastSingle);
+    } else if (view === 'sweep' && sweep) {
+      scrTitle.textContent = 'STICK LAB · DEAD-ZONE SWEEP';
+      bs = sweepSection(sweep, { sub: scrSub, table: scrTable, rec: scrRec });
+    } else {
+      scrTitle.textContent = 'STICK LAB · RESULTS';
+      bs = compareSection();
+      if (sweep) {
+        const sub = el('p', '', 'sl-sub'), table = el('div', ''), rec = el('p', '', 'sl-rec');
+        bs = [...bs, ...sweepSection(sweep, { sub, table, rec })];
+        scrExtra.replaceChildren(el('h4', 'Dead-zone sweep'), sub, table, rec);
+      }
+    }
+    const buttons_ = [...bs,
+      { text: 'Run again', cls: 'stick-lab-again', act: () => { closeResults(); start(); } },
+      { text: 'Close', cls: 'stick-lab-close', act: () => closeResults() }];
+    scrButtons.replaceChildren(...buttons_.map((b) => {
+      const e = el('button', b.text, b.cls);
+      e.type = 'button';
+      e.addEventListener('click', b.act);
+      return e;
+    }));
     scrNote.textContent = message;
     screen.hidden = false;
     focus(0);
@@ -385,29 +524,46 @@ export function installStickLab(deps: StickLabDeps): StickLab {
     runSel.value = choices.run; settingSel.value = choices.setting; sizeSel.value = choices.size; speedSel.value = choices.speed;
     settingSel.disabled = choices.run === 'compare';
   };
+  const percents = (xs: readonly number[]): string => {
+    const t = xs.map((x) => pct(x));
+    return t.length > 1 ? `${t.slice(0, -1).join(', ')} and ${t[t.length - 1]}` : t.join('');
+  };
+  /** The sweep's plan in words, read when the panel is drawn after install (the player's stick is read lazily). */
+  const renderSweepLine = (): void => {
+    if (choices.run !== 'sweep') { sweepLine.textContent = ''; return; }
+    const guard = deps.driftGuard?.() ?? null;
+    if (guard === null) { sweepLine.textContent = 'The sweep needs a controller: connect one and move a stick.'; return; }
+    const yours = deps.stick.yours(), base = resolveSetting(choices.setting, yours);
+    const sticks = sweepSticks(stickOfSetting(base, yours), guard);
+    const cut = SWEEP_SLIDERS.some((p) => deadZoneOfSlider(p) < guard - 1e-6);
+    sweepLine.textContent = `Sweep: ${base === 'yours' ? 'your CUSTOM setting\'s' : `${name(base)}'s`} look speed and acceleration at dead zones `
+      + `${percents(sticks.map((x) => x.stick.deadZone))}, about 40 s each.${cut ? ` Your drift guard (${pct(guard)}) stops it going lower.` : ''}`;
+  };
   const say = (text: string): void => { if (status.textContent !== text) status.textContent = text; };
   const renderPanel = (): void => {
     startBtn.textContent = session.active() ? 'Stop' : 'Start';
     say(note);
     const yours = deps.stick.yours(), preset = presetOfStick(yours), f = stickFacts(yours);
-    yoursLine.textContent = `Your setting now: ${preset ? name(preset) : `CUSTOM (dead zone ${pct(f.deadZone)}, top turn ${deg(f.topTurnDeg)}/s)`}.`;
+    yoursLine.textContent = `Your setting now: ${preset ? name(preset) : `CUSTOM (dead zone ${pct(f.deadZone)}, Dead zone slider ${sliderOfDeadZone(f.deadZone)}%, top turn ${deg(f.topTurnDeg)}/s)`}.`;
+    renderSweepLine();
   };
   const choose = (patch: Partial<LabChoices>): void => {
     choices = { ...choices, ...patch };
     writeLabChoices(deps.settings, choices);
     syncControls();
+    renderSweepLine();
   };
   runSel.addEventListener('change', () => choose({ run: runSel.value as LabChoices['run'] }));
   settingSel.addEventListener('change', () => choose({ setting: settingSel.value as LabSettingId }));
   sizeSel.addEventListener('change', () => choose({ size: sizeSel.value as TargetSize }));
   speedSel.addEventListener('change', () => choose({ speed: speedSel.value as TrackSpeed }));
   startBtn.addEventListener('click', () => { if (session.active()) stop(); else start(); });
-  $<HTMLButtonElement>('#stick-lab-show').addEventListener('click', () => openResults());
+  $<HTMLButtonElement>('#stick-lab-show').addEventListener('click', () => openResults('all'));
   $<HTMLButtonElement>('#stick-lab-clear').addEventListener('click', () => {
     clearResults(deps.settings, choices.size, choices.speed);
     note = 'Results cleared.';
     renderPanel();
-    if (!screen.hidden) openResults();
+    if (!screen.hidden) openResults('all');
   });
   syncControls();
 
@@ -417,16 +573,15 @@ export function installStickLab(deps: StickLabDeps): StickLab {
     hud.hidden = !running;
     side.hidden = !running;
     if (!running) { arrow.hidden = true; return; }
-    const setting = v.setting!, drill = v.drill!;
-    const which = v.steps > 1 ? ` (${Math.floor(v.step / 2) + 1}/${Math.ceil(v.steps / 2)})` : '';
-    hudTitle.textContent = `STICK LAB · ${name(setting)}${which} · ${drill === 'flick' ? `FLICKS ${Math.min(v.trial + 1, v.trials)}/${v.trials}` : 'TRACKING'}`;
-    const stick = stickOfSetting(setting, deps.stick.yours());
+    const label = v.label!, drill = v.drill!, stick = v.stick!;
+    const which = v.entries > 1 ? ` (${v.entry + 1}/${v.entries})` : '';
+    hudTitle.textContent = `STICK LAB · ${label}${which} · ${drill === 'flick' ? `FLICKS ${Math.min(v.trial + 1, v.trials)}/${v.trials}` : 'TRACKING'}`;
     if (v.paused) {
       hudLine.textContent = 'Paused';
       hudBanner.textContent = 'Close the menu, or get back on your feet: this drill then starts again.';
     } else if (v.phase === 'intro') {
       const f = stickFacts(stick);
-      hudLine.textContent = `${name(setting)}: top turn ${deg(f.topTurnDeg)}/s · dead zone ${pct(f.deadZone)} · wind-up ${secs(f.windUpS)}`;
+      hudLine.textContent = `${label}: top turn ${deg(f.topTurnDeg)}/s · dead zone ${pct(f.deadZone)} · wind-up ${secs(f.windUpS)}`;
       hudBanner.textContent = `${drill === 'flick' ? 'Flicks: turn to each ring and hold the reticle on it.' : 'Tracking: keep the reticle on the moving ring.'} Starts in ${Math.ceil(v.introLeft)}`;
     } else if (drill === 'flick') {
       hudLine.textContent = 'Turn to the ring and hold the reticle on it';
@@ -449,24 +604,60 @@ export function installStickLab(deps: StickLabDeps): StickLab {
   };
 
   // ---- running
+  /** The run under way, as it started: its choices, the stick it read, its drift guard, and the setting's numbers before it. */
+  let running: { choices: LabChoices; yours: StickConfig; floor: number; before: LabResult | null } | null = null;
+  /** A run's numbers kept: a sweep apart, as a whole (two dead zones at least); any other run setting by setting. */
+  const keep = (results: readonly LabResult[], partial: boolean): void => {
+    const run = running;
+    if (!run || !results.length) return;
+    const { size, speed } = run.choices;
+    if (run.choices.run !== 'sweep') { keepResults(deps.settings, size, speed, results); return; }
+    if (partial && results.length < 2) return;
+    const base = resolveSetting(run.choices.setting, run.yours);
+    keepSweep(deps.settings, size, speed, { base, baseStick: stickOfSetting(base, run.yours), floor: run.floor, results: [...results], at: Date.now() });
+  };
+
   const finish = (): void => {
-    const results = session.results();
-    if (results.length) keepResults(deps.settings, choices.size, choices.speed, results);
-    note = results.length ? `Done: ${results.map((r) => name(r.setting)).join(', ')} measured.` : 'Done.';
+    const results = session.results(), run = running!;
+    keep(results, false);
+    running = null;
+    note = !results.length ? 'Done.' : run.choices.run === 'sweep' ? `Done: ${results.length} dead zones measured.`
+      : `Done: ${results.map((r) => name(r.setting)).join(', ')} measured.`;
     hideRings();
     render(session.view(), null, null);
     renderPanel();
-    openResults();
+    if (run.choices.run === 'compare') openResults('all');
+    else if (run.choices.run === 'sweep') openResults('sweep');
+    else {
+      lastSingle = results[0] ? { result: results[0], before: run.before } : null;
+      openResults('single');
+    }
   };
 
   const start = (patch: Partial<LabChoices> = {}): true | string => {
     if (deps.inMatch()) { note = STICK_LAB_IN_MATCH; renderPanel(); return STICK_LAB_IN_MATCH; }
     if (!deps.ready()) { note = STICK_LAB_NEEDS_WALK; renderPanel(); return STICK_LAB_NEEDS_WALK; }
     if (Object.keys(patch).length) choose(patch);
+    const yours = deps.stick.yours();
+    let floor = 0;
+    if (choices.run === 'sweep') {
+      const guard = deps.driftGuard?.() ?? null;
+      if (deps.push() === null) { note = STICK_LAB_SWEEP_NEEDS_PAD; renderPanel(); return STICK_LAB_SWEEP_NEEDS_PAD; }
+      floor = guard ?? 0;
+      if (sweepSticks(stickOfSetting(resolveSetting(choices.setting, yours), yours), floor).length < 2) {
+        note = stickLabSweepBelowGuard(floor);
+        renderPanel();
+        return note;
+      }
+    }
     closeResults();
     deps.yieldOthers?.();
     ended = false;
-    session.start({ ...choices, yours: deps.stick.yours() });
+    const one = resolveSetting(choices.setting, yours);
+    const before = choices.run === 'compare' || choices.run === 'sweep' ? null
+      : readResults(deps.settings, choices.size, choices.speed).find((r) => r.setting === one) ?? null;
+    running = { choices: { ...choices }, yours, floor, before };
+    session.start({ ...choices, yours, floor });
     drawGraph(null, 0);                                // the last run's flick off the overlay
     note = 'Running.';
     render(session.view(), null, null);
@@ -476,8 +667,8 @@ export function installStickLab(deps: StickLabDeps): StickLab {
   const stop = (why = 'Stopped.'): void => {
     if (!session.active()) return;
     session.stop();
-    const kept = session.results();
-    if (kept.length) keepResults(deps.settings, choices.size, choices.speed, kept);
+    keep(session.results(), true);
+    running = null;
     note = why;
     hideRings();
     render(session.view(), null, null);

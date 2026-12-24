@@ -76,12 +76,20 @@ function ranks(values: readonly (number | null)[], better: (a: number, b: number
   return values.map((v) => (v === null ? values.length : 1 + values.filter((w) => w !== null && better(w, v)).length));
 }
 
+interface Ranked {
+  best: number;
+  /** The first with the fastest flicks, and with the best tracking (indices), or null where none ran that drill. */
+  fastest: number | null;
+  tracking: number | null;
+  byWarnings: boolean;
+  warnings: number[];
+}
+
 /**
- * The setting with the best sum of ranks over the flicks' mean time and the tracking's share on the ring; a tie goes to
- * the setting the advice warns about less (`adviceOf`, rings of `radiusDeg`), then to the faster flicks.
+ * The entry with the best sum of ranks over the flicks' mean time and the tracking's share on the ring; a tie goes to the
+ * one the advice warns about less (`adviceOf`, rings of `radiusDeg`), then to the faster flicks, then to the first.
  */
-export function recommend(results: readonly LabResult[], radiusDeg = 1.5): Recommendation | null {
-  if (results.length < 2) return null;
+function rankBest(results: readonly LabResult[], radiusDeg: number): Ranked {
   const flick = results.map((r) => r.flick?.meanAcquireS ?? null), track = results.map((r) => r.track?.onTargetShare ?? null);
   const fr = ranks(flick, (a, b) => a < b), tr = ranks(track, (a, b) => a > b);
   const warnings = results.map((r) => adviceOf(r.flick, r.track, radiusDeg).filter((a) => a.kind !== 'fine').length);
@@ -95,19 +103,55 @@ export function recommend(results: readonly LabResult[], radiusDeg = 1.5): Recom
       if (warnings[i]! < warnings[best]!) best = i;
     } else if ((flick[i] ?? Infinity) < (flick[best] ?? Infinity)) best = i;
   }
-  const first = (rs: number[], vs: readonly (number | null)[]): LabSettingId | null => {
+  const first = (rs: number[], vs: readonly (number | null)[]): number | null => {
     const i = rs.findIndex((r, k) => r === 1 && vs[k] !== null);
-    return i < 0 ? null : results[i]!.setting;
+    return i < 0 ? null : i;
   };
-  const fastestFlicks = first(fr, flick), bestTracking = first(tr, track);
-  const name = (id: LabSettingId | null): string => (id ? LAB_SETTINGS[id].name : '');
-  const bestId = results[best]!.setting;
+  return { best, fastest: first(fr, flick), tracking: first(tr, track), byWarnings, warnings };
+}
+
+/** "X: the fastest flicks and the best tracking." or the best balance, naming which did each best; and how a tie went. */
+function whyOf(r: Ranked, name: (i: number | null) => string): string {
   const parts: string[] = [];
-  if (fastestFlicks === bestId) parts.push('the fastest flicks');
-  if (bestTracking === bestId) parts.push('the best tracking');
-  const tie = byWarnings ? (warnings[best] === 0 ? ' Level on the ranks with another, and nothing stood out against it.' : ' Level on the ranks with another, with fewer warnings.') : '';
-  const why = (parts.length
-    ? `${name(bestId)}: ${parts.join(' and ')}.`
-    : `${name(bestId)}: the best balance (fastest flicks: ${name(fastestFlicks) || '-'}; best tracking: ${name(bestTracking) || '-'}).`) + tie;
-  return { best: bestId, fastestFlicks, bestTracking, why };
+  if (r.fastest === r.best) parts.push('the fastest flicks');
+  if (r.tracking === r.best) parts.push('the best tracking');
+  const tie = r.byWarnings ? (r.warnings[r.best] === 0 ? ' Level on the ranks with another, and nothing stood out against it.' : ' Level on the ranks with another, with fewer warnings.') : '';
+  return (parts.length
+    ? `${name(r.best)}: ${parts.join(' and ')}.`
+    : `${name(r.best)}: the best balance (fastest flicks: ${name(r.fastest) || '-'}; best tracking: ${name(r.tracking) || '-'}).`) + tie;
+}
+
+/** The setting `rankBest` picks among the settings run, and why. */
+export function recommend(results: readonly LabResult[], radiusDeg = 1.5): Recommendation | null {
+  if (results.length < 2) return null;
+  const r = rankBest(results, radiusDeg);
+  const id = (i: number | null): LabSettingId | null => (i === null ? null : results[i]!.setting);
+  return {
+    best: results[r.best]!.setting, fastestFlicks: id(r.fastest), bestTracking: id(r.tracking),
+    why: whyOf(r, (i) => (i === null ? '' : LAB_SETTINGS[results[i]!.setting].name)),
+  };
+}
+
+export interface DeadZoneRecommendation {
+  /** The row picked (of the sweep's results, largest dead zone first). */
+  index: number;
+  /** It is the smallest dead zone the sweep tried: a smaller one might do better still. */
+  smallest: boolean;
+  why: string;
+}
+
+/**
+ * A dead-zone sweep's pick, by the same ranks as `recommend` over its rows (one setting, each at another dead zone), and
+ * whether going smaller than it did any better.
+ */
+export function recommendDeadZone(results: readonly LabResult[], radiusDeg = 1.5): DeadZoneRecommendation | null {
+  if (results.length < 2) return null;
+  const r = rankBest(results, radiusDeg);
+  const percent = (i: number): string => `${Math.round(results[i]!.stick.deadZone * 100)}%`;
+  const dz = results[r.best]!.stick.deadZone;
+  const smallest = results.every((x) => x.stick.deadZone >= dz);
+  const after = smallest
+    ? ' It is the smallest dead zone tried: a smaller one might suit you too.'
+    : ` Dead zones smaller than ${percent(r.best)} did no better here.`;
+  return { index: r.best, smallest, why: whyOf(r, (i) => (i === null ? '' : `dead zone ${percent(i)}`)) + after };
 }

@@ -11,18 +11,26 @@ import { LAB_SETTING_ORDER, type LabSettingId } from './settings';
 
 export const STICK_LAB_SETTINGS_KEY = 's2u.stickLab.settings';
 export const STICK_LAB_RESULTS_KEY = 's2u.stickLab.results';
+/** The latest dead-zone sweep per ring size and tracking speed. */
+export const STICK_LAB_SWEEPS_KEY = 's2u.stickLab.sweeps';
 
-export type LabRun = 'compare' | 'flick' | 'track';
-export const LAB_RUN_ORDER: readonly LabRun[] = ['compare', 'flick', 'track'];
+/**
+ * A run: the comparison (each preset, and the player's own when it is none), a check of one setting (both drills), a
+ * dead-zone sweep (one setting's speed and wind-up at several of the DEAD ZONE slider's positions), or one drill.
+ */
+export type LabRun = 'compare' | 'check' | 'sweep' | 'flick' | 'track';
+export const LAB_RUN_ORDER: readonly LabRun[] = ['compare', 'check', 'sweep', 'flick', 'track'];
 export const LAB_RUN_NAMES: Readonly<Record<LabRun, string>> = {
   compare: 'Compare the presets (flicks and tracking on each)',
-  flick: 'Flicks only',
-  track: 'Tracking only',
+  check: 'Check one setting (flicks and tracking)',
+  sweep: 'Dead-zone sweep (one setting at several dead zones)',
+  flick: 'Flicks only (one setting)',
+  track: 'Tracking only (one setting)',
 };
 
 export interface LabChoices {
   run: LabRun;
-  /** The setting a single drill runs on. */
+  /** The setting a check, a sweep or a single drill runs on. */
   setting: LabSettingId;
   size: TargetSize;
   speed: TrackSpeed;
@@ -104,9 +112,48 @@ export function keepResults(store: Store, size: TargetSize, speed: TrackSpeed, r
   store.set(STICK_LAB_RESULTS_KEY, JSON.stringify(all));
 }
 
-/** Forget the results for a ring size and tracking speed. */
+/** Forget the results for a ring size and tracking speed: each setting's, and the sweep's. */
 export function clearResults(store: Store, size: TargetSize, speed: TrackSpeed): void {
   const all = readAll(store);
   delete all[resultsKey(size, speed)];
   store.set(STICK_LAB_RESULTS_KEY, JSON.stringify(all));
+  const sweeps = readSweeps(store);
+  if (resultsKey(size, speed) in sweeps) {
+    delete sweeps[resultsKey(size, speed)];
+    store.set(STICK_LAB_SWEEPS_KEY, JSON.stringify(sweeps));
+  }
+}
+
+/** A dead-zone sweep: the setting it ran on, that setting's stick, the drift guard it stopped at, a result per dead zone. */
+export interface SweepRecord {
+  /** The setting whose speed and wind-up were kept: a preset, or the player's own CUSTOM stick. */
+  base: LabSettingId;
+  baseStick: StickConfig;
+  /** The page's drift guard on the look stick when it ran (0..1): no rung under it was tried. */
+  floor: number;
+  /** Each dead zone's numbers, largest dead zone first; each result's stick is the one it ran on. */
+  results: LabResult[];
+  at: number;
+}
+
+function readSweeps(store: Pick<Store, 'get'>): Record<string, unknown> {
+  const raw = parse(store.get(STICK_LAB_SWEEPS_KEY));
+  return isObject(raw) ? raw : {};
+}
+
+/** The latest sweep for a ring size and tracking speed, its unreadable rows dropped; null if none. */
+export function readSweep(store: Pick<Store, 'get'>, size: TargetSize, speed: TrackSpeed): SweepRecord | null {
+  const v = readSweeps(store)[resultsKey(size, speed)];
+  if (!isObject(v) || !LAB_SETTING_ORDER.includes(v.base as LabSettingId) || !isStick(v.baseStick) || !num(v.floor) || !num(v.at)
+    || !Array.isArray(v.results)) return null;
+  const base = v.base as LabSettingId;
+  const results = v.results.map((r) => resultOf(base, r)).filter((r): r is LabResult => r !== null);
+  return { base, baseStick: v.baseStick, floor: v.floor, results, at: v.at };
+}
+
+/** A sweep kept in place of the last one for its ring size and tracking speed. */
+export function keepSweep(store: Store, size: TargetSize, speed: TrackSpeed, record: SweepRecord): void {
+  const all = readSweeps(store);
+  all[resultsKey(size, speed)] = record;
+  store.set(STICK_LAB_SWEEPS_KEY, JSON.stringify(all));
 }
