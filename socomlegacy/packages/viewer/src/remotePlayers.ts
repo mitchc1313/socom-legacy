@@ -1510,6 +1510,12 @@ export class RemotePlayers {
     return this.remotes.size;
   }
 
+  /** TARGET_TRACKING_ADAPTATION (`./targetTracking/glow`): a drawn body's node and the meshes it built, or null for none drawn. */
+  bodyDraws(id: number): { group: Object3D; meshes: BodyView['meshes'] } | null {
+    const view = this.remotes.get(id)?.view;
+    return view?.group.visible ? { group: view.group, meshes: view.meshes } : null;
+  }
+
   /** MENU-SIDE: the side whose body a player is drawn with (its team when the body was built), or null before it is. */
   bodySide(id: number): Team | null {
     return this.remotes.get(id)?.team ?? null;

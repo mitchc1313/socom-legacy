@@ -102,6 +102,23 @@ describe('the Training menu\'s entries', () => {
     expect(entry.start()).toBe('Walk first.');
   });
 
+  it('target tracking (TARGET_TRACKING_ADAPTATION): offered when mounted, after the stick lab', () => {
+    const { deps } = rig();
+    let on = false;
+    const lab = { active: () => false, start: () => true as const, stop: () => {} };
+    const tracking = { active: () => on, start: vi.fn((): true | string => { on = true; return true; }), stop: vi.fn(() => { on = false; }) };
+    const modes = trainingModes({ ...deps, lab, tracking });
+    expect(modes.map((m) => m.id)).toEqual(['range', 'grenades', 'range-grenades', 'stick-lab', 'target-tracking', 'zombies']);
+    const entry = modes.find((m) => m.id === 'target-tracking')!;
+    expect(entry.name).toBe('Target tracking');
+    expect(entry.start()).toBe(true);
+    expect(entry.active()).toBe(true);
+    entry.stop();
+    expect(entry.active()).toBe(false);
+    tracking.start.mockReturnValueOnce('Walk first.');
+    expect(entry.start()).toBe('Walk first.');
+  });
+
   it('without zombies mounted (a build without them), the entry is not offered', () => {
     const { deps } = rig();
     expect(trainingModes({ ...deps, zombies: null }).map((m) => m.id)).toEqual(['range', 'grenades', 'range-grenades']);

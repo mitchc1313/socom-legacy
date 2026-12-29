@@ -40,6 +40,8 @@ export const TRAINEE_SEAT = 1;
 /** Targets take seats from here: clear of the Forge's NPC seats (2 up) and below the lobby's high CPU ids. */
 export const TARGET_SEAT_BASE = 100;
 const TARGET_SEATS = 16;
+/** What a target is called in the room, unless the range is given another name. */
+export const TARGET_NAME = 'TARGET';
 /**
  * Whether a seat is one of the trainer's target seats. The stats read it rather than `TargetRange.isTarget`: in classic
  * rules a killed target's seat is freed inside the kill, before the page hears the round that killed it.
@@ -88,6 +90,11 @@ export interface RangeDeps {
   ground: (origin: V3) => readonly V3[];
   /** How many ARMORY outfits the map has for `side` (`LoadedMap.types[side]`). */
   outfits: (side: Team) => number;
+  /**
+   * What the targets are called in the room; absent, `TARGET_NAME`. The room can hold a seat of one name deathless
+   * (`RoomOptions.deathlessSeat`), which is how the target tracking mode's targets never die (`../targetTracking/mode`).
+   */
+  name?: string;
   /** A target appeared (the stats' clock). */
   onShown?: (seat: number, tick: number) => void;
   /** A timed run ended on its clock. */
@@ -308,7 +315,7 @@ export class TargetRange {
     const yaw = yawToward(point, body.feet);
     this.sides.set(id, enemy);                                   // before the hello: the room's `soloSide` reads it there
     const seated = room.seatRuleRelease(id, this.connFor(id), {
-      type: 'hello', version: PROTOCOL_VERSION, name: 'TARGET', map: this.deps.stem?.() ?? room.map.stem, types: { seal: type, terrorist: type },
+      type: 'hello', version: PROTOCOL_VERSION, name: this.deps.name ?? TARGET_NAME, map: this.deps.stem?.() ?? room.map.stem, types: { seal: type, terrorist: type },
     }, point, yaw, enemy);
     if (!seated) { this.sides.delete(id); this.why = null; return false; }
     const stance = openingStance(settings.drill, this.random);
@@ -372,6 +379,17 @@ export class TargetRange {
     const [lo, hi] = DRILLS[settings.drill].respawnTicks;
     this.due.push(room.tick + lo + Math.floor(this.random() * (hi - lo + 1)));
     this.due.sort((a, b) => a - b);
+  }
+
+  /**
+   * Take a living target away and bring the next one, after the drill's own wait (`DrillSpec.respawnTicks`): what the
+   * target tracking mode does once a target has been tracked long enough. False when `id` is no target standing.
+   */
+  replace(id: number): boolean {
+    const room = this.deps.room();
+    if (!room || !this.targets.has(id)) return false;
+    this.vacate(room, id);
+    return true;
   }
 
   private vacateDead(room: Room, now: number): void {

@@ -41,6 +41,12 @@ describe('the tables', () => {
     }
   });
 
+  it('has the target tracking mode\'s drill, never the panel\'s: one moving target who does not shoot, the next at once', () => {
+    expect(DRILLS.tracking).toMatchObject({ id: 'tracking', targets: 1, moves: true, firesBack: false, seconds: null });
+    expect(DRILLS.tracking.respawnTicks[1]).toBeLessThanOrEqual(30);
+    expect(DRILL_ORDER as readonly string[]).not.toContain('tracking');
+  });
+
   it('has distance bands in metres that do not overlap, and a mixed band', () => {
     expect(RANGE_ORDER).toEqual(['close', 'medium', 'long', 'extreme', 'mixed']);
     const ordered = (['close', 'medium', 'long', 'extreme'] as const).map((r) => RANGES[r].metres);

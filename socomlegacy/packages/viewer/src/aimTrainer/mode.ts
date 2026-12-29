@@ -10,16 +10,16 @@
  * room does) is what the numbers and the hit feedback read (`./stats`, `./feedback`). The game's own HUD is not touched:
  * the overlay is the trainer's own, shown only while it runs.
  */
-import { segmentHit, type Grid } from '@s2u/scene';
+import type { Grid } from '@s2u/scene';
 import type { Object3D } from 'three';
 import type { Room } from '../../../match/src/room';
 import { throwableOf } from '../equipment';
 import type { FireEvent } from '../fireCore';
 import type { LoopbackOptions } from '../net/loopback';
 import type { ServerEvent, Team } from '../net/protocol';
-import { ZombieSpawnMap } from '../zombies/spawns';
-import { AIM_TRAINER_ADAPTATION, DRILL_ORDER, DRILLS, MAX_TARGETS, RANGE_ORDER, RANGES, type DrillId, type RangeId, type V3 } from './drills';
+import { AIM_TRAINER_ADAPTATION, DRILL_ORDER, DRILLS, MAX_TARGETS, RANGE_ORDER, RANGES, type RangeId, type TrainerDrillId, type V3 } from './drills';
 import { FEEDBACK_SECONDS, hitLine } from './feedback';
+import { RangeGround } from './ground';
 import { isTargetSeat, TargetRange, TRAINEE_SEAT, type RangeSettings } from './range';
 import { blastOutcomeOf, GrenadeTally, takeLine, type BlastOutcome, type GrenadeSummary } from './grenades';
 import { boardScale, BUCKET_NAMES, BUCKET_ORDER, SPRAY_BOARD_ADAPTATION, SprayBoard, type AimSample, type SprayString } from './spray';
@@ -34,16 +34,17 @@ export const AIM_TRAINER_IN_MATCH = 'The aim trainer runs in the offline test ro
 export const AIM_TRAINER_NO_ROOM = 'Press Play to start the offline match, then start the trainer.';
 
 /** The panel's choices: a run's settings, the hit line, and a target count for each drill (its own, until changed). */
-export interface TrainerChoices extends Omit<RangeSettings, 'targets' | 'unlimitedGrenades'> {
+export interface TrainerChoices extends Omit<RangeSettings, 'drill' | 'targets' | 'unlimitedGrenades'> {
+  drill: TrainerDrillId;
   /** AIM_TRAINER_GRENADES_ADAPTATION: the room keeps the pouch full (`RangeSettings.unlimitedGrenades`). */
   unlimitedGrenades: boolean;
   feedback: boolean;
   /** SPRAY_BOARD_ADAPTATION: the spray board and the practice tracers (`./spray`, `./tracers`). */
   spray: boolean;
-  targets: Readonly<Record<DrillId, number>>;
+  targets: Readonly<Record<TrainerDrillId, number>>;
 }
-const drillCounts = (pick: (d: DrillId) => number): Record<DrillId, number> =>
-  Object.fromEntries(DRILL_ORDER.map((d) => [d, pick(d)])) as Record<DrillId, number>;
+const drillCounts = (pick: (d: TrainerDrillId) => number): Record<TrainerDrillId, number> =>
+  Object.fromEntries(DRILL_ORDER.map((d) => [d, pick(d)])) as Record<TrainerDrillId, number>;
 export const DEFAULT_CHOICES: Readonly<TrainerChoices> = {
   drill: 'static', range: 'medium', outfit: 'random', unlimitedAmmo: false, unlimitedGrenades: false, feedback: true, spray: true,
   targets: drillCounts((d) => DRILLS[d].targets),
@@ -56,13 +57,13 @@ export function readChoices(store: Pick<Store, 'get'>): TrainerChoices {
   let raw: Partial<TrainerChoices> = {};
   try { raw = JSON.parse(store.get(AIM_TRAINER_SETTINGS_KEY) ?? '{}') as Partial<TrainerChoices>; } catch { /* none */ }
   if (!raw || typeof raw !== 'object') raw = {};
-  const counts = raw.targets && typeof raw.targets === 'object' && !Array.isArray(raw.targets) ? raw.targets as Partial<Record<DrillId, unknown>> : {};
-  const count = (d: DrillId): number => {
+  const counts = raw.targets && typeof raw.targets === 'object' && !Array.isArray(raw.targets) ? raw.targets as Partial<Record<TrainerDrillId, unknown>> : {};
+  const count = (d: TrainerDrillId): number => {
     const n = counts[d];
     return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_TARGETS ? n as number : DRILLS[d].targets;
   };
   return {
-    drill: DRILL_ORDER.includes(raw.drill as DrillId) ? raw.drill as DrillId : DEFAULT_CHOICES.drill,
+    drill: DRILL_ORDER.includes(raw.drill as TrainerDrillId) ? raw.drill as TrainerDrillId : DEFAULT_CHOICES.drill,
     range: RANGE_ORDER.includes(raw.range as RangeId) ? raw.range as RangeId : DEFAULT_CHOICES.range,
     outfit: raw.outfit === 'random' || (Number.isInteger(raw.outfit) && (raw.outfit as number) >= 0 && (raw.outfit as number) < 8) ? raw.outfit as number | 'random' : DEFAULT_CHOICES.outfit,
     unlimitedAmmo: typeof raw.unlimitedAmmo === 'boolean' ? raw.unlimitedAmmo : DEFAULT_CHOICES.unlimitedAmmo,
@@ -162,23 +163,12 @@ export function installAimTrainer(deps: AimTrainerDeps): AimTrainer {
   }
   let choices = readChoices(deps.settings);
   const stats = new TrainerStats();
-  let flood: { map: ZombieSpawnMap; origin: V3; grid: Grid } | null = null;
+  const ground = new RangeGround(() => deps.grid());
   let banner = '', bannerUntil = 0, hitUntil = 0;
   let loop = 0;
 
-  const ground = (origin: V3): readonly V3[] => {
-    const grid = deps.grid();
-    if (!grid) return [];
-    if (!flood || flood.grid !== grid || Math.hypot(flood.origin[0] - origin[0], flood.origin[1] - origin[1], flood.origin[2] - origin[2]) > 1) {
-      flood = { map: new ZombieSpawnMap(grid, origin), origin: [...origin], grid };
-      flood.map.advance(30);                                    // a first reach of ground at once; the rest a little each frame
-    }
-    return flood.map.points();
-  };
-  const sight = (a: V3, b: V3): boolean => { const g = deps.grid(); return !g || segmentHit(g, a, b) === null; };
-
   const range = new TargetRange({
-    room: deps.room, sight: deps.sight ?? sight, ground: deps.ground ?? ground, ...(deps.random ? { random: deps.random } : {}),
+    room: deps.room, sight: deps.sight ?? ((a, b) => ground.sight(a, b)), ground: deps.ground ?? ((origin) => ground.points(origin)), ...(deps.random ? { random: deps.random } : {}),
     outfits: (side) => deps.outfits(side).length,
     onShown: (seat, tick) => stats.targetShown(seat, tick),
     onFinished: () => { finishRun('Time! '); render(); },
@@ -266,11 +256,11 @@ export function installAimTrainer(deps: AimTrainerDeps): AimTrainer {
   };
 
   /** The run under way, or the last one: what its numbers and its bests are counted against. */
-  let run: { drill: DrillId; range: RangeId; targets: number } | null = null;
+  let run: { drill: TrainerDrillId; range: RangeId; targets: number } | null = null;
   const summaryLine = (s: Summary, deaths = 0): string =>
     `Shots ${s.shots} · Hits ${pct(s.accuracy)} · Head ${pct(s.headshotRate)} · Kills ${s.kills}${deaths ? ` · Deaths ${deaths}` : ''}`;
   /** A drill's name, and its count when not its own: "Duel (4 targets)". */
-  const drillName = (drill: DrillId, targets: number): string =>
+  const drillName = (drill: TrainerDrillId, targets: number): string =>
     `${DRILLS[drill].name}${targets === DRILLS[drill].targets ? '' : ` (${targets} target${targets === 1 ? '' : 's'})`}`;
 
   const renderPanel = (): void => {
@@ -456,7 +446,7 @@ export function installAimTrainer(deps: AimTrainerDeps): AimTrainer {
     tracers?.frame(lastFrame ? Math.min(now - lastFrame, 0.25) : 0);
     lastFrame = now;
     follow();
-    if (flood && !flood.map.stats().complete) flood.map.advance(3);
+    ground.advance();
     render();
     if (range.active || now < Math.max(bannerUntil, hitUntil)) loop = requestAnimationFrame(frame);
     else lastFrame = 0;
@@ -523,7 +513,7 @@ export function installAimTrainer(deps: AimTrainerDeps): AimTrainer {
     if (range.active && !shownOnly) start();
     else { if ('spray' in patch && !choices.spray) tracers?.clear(); follow(); render(); }
   };
-  drillSel.addEventListener('change', () => choose({ drill: drillSel.value as DrillId }));
+  drillSel.addEventListener('change', () => choose({ drill: drillSel.value as TrainerDrillId }));
   rangeSel.addEventListener('change', () => choose({ range: rangeSel.value as RangeId }));
   countSel.addEventListener('change', () => choose({ targets: { ...choices.targets, [choices.drill]: Number(countSel.value) } }));
   outfitSel.addEventListener('change', () => choose({ outfit: outfitSel.value === 'random' ? 'random' : Number(outfitSel.value) }));
@@ -547,7 +537,7 @@ export function installAimTrainer(deps: AimTrainerDeps): AimTrainer {
     start, stop,
     toggle: () => { if (range.active) stop(); else start(); },
     onBlast: (l) => { blastListeners.add(l); return () => { blastListeners.delete(l); }; },
-    reset: () => { if (range.active) { range.stop(); finishRun(); } tracers?.clear(); follow(); flood = null; syncControls(); render(); },
+    reset: () => { if (range.active) { range.stop(); finishRun(); } tracers?.clear(); follow(); ground.reset(); syncControls(); render(); },
   };
   syncControls();
   render();

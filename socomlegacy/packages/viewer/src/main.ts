@@ -38,6 +38,7 @@ import { installAimTrainer } from './aimTrainer/mode';
 import { installGrenadePractice, type GrenadePractice } from './grenadePractice/mode';
 import { installTrainingMenu, type TrainingMenu } from './training/menu';
 import { installStickLab, keepCustomStick } from './stickLab/mode';
+import { installTargetTracking, type TargetTracking } from './targetTracking/mode';
 import { cardOptionStore } from './modern/settings/store';
 import { trainingModes } from './training/modes';
 import { OfflineHold } from './testroomOfflineHold';
@@ -1552,15 +1553,46 @@ const stickLab = REPLAY_WORLD ? null : installStickLab({
   paused: () => fly.inputSuspended(),
   // One practice mode at a time: another started stops the lab (it says which); the lab's start lets the others go first.
   busy: () => (aimTrainer?.range.active ? 'the target range' : practice && practice.session.phase() !== 'off' ? 'grenade practice'
-    : zombies && zombies.stats().phase !== 'idle' ? 'zombies' : null),
+    : targetTracking?.active() ? 'target tracking' : zombies && zombies.stats().phase !== 'idle' ? 'zombies' : null),
   yieldOthers: () => {
     if (zombies && zombies.stats().phase !== 'idle') zombies.reset();
     if (practice && practice.session.phase() !== 'off') practice.stop();
     aimTrainer?.stop();
+    targetTracking?.stop();
   },
   settings: pageSettings,
   scene: () => scene,
   camera: () => fly.camera,
+});
+/**
+ * The test room's target tracking (`./targetTracking/mode`, TARGET_TRACKING_ADAPTATION): a browser addition with no
+ * original. Its targets are seats of the page's own offline room, as the aim trainer's are, which that room (`solo`) holds
+ * deathless; the glow is hung on the target's drawn body while the reticle's ray meets it. Never in a networked match,
+ * never in a replay frame; a screen over the game holds its clock.
+ */
+const targetTracking: TargetTracking | null = REPLAY_WORLD ? null : installTargetTracking({
+  room: () => solo?.room ?? null,
+  events: () => (solo && net ? net.client : null),
+  grid: () => walk.grid(),
+  outfits: (side) => loaded?.types?.[side]?.length ?? 0,
+  look: () => walk.lookAim(),
+  bodies: (eye, dir, reach) => remote.aimBodies(eye, dir, reach),
+  surfaces: (eye, far) => { const g = walk.grid(); return g ? pickSurfaces(g, eye, far, loaded?.grenade?.defaultMaterial ?? '') : []; },
+  body: (id) => remote.bodyDraws(id),
+  camera: () => fly.camera,
+  ready: () => walk.mode() === 'walk' && !walk.isDead(),
+  inMatch: () => net !== null && solo === null,
+  paused: () => fly.inputSuspended(),
+  busy: () => (aimTrainer?.range.active ? 'the target range' : practice && practice.session.phase() !== 'off' ? 'grenade practice'
+    : stickLab?.active() ? 'the stick lab' : zombies && zombies.stats().phase !== 'idle' ? 'zombies' : null),
+  yieldOthers: () => {
+    if (zombies && zombies.stats().phase !== 'idle') zombies.reset();
+    if (practice && practice.session.phase() !== 'off') practice.stop();
+    aimTrainer?.stop();
+    stickLab?.stop();
+  },
+  releaseTrigger: () => fire.release(),
+  settings: pageSettings,
 });
 /**
  * The test room's Training menu (`./training/menu`, TRAINING_ADAPTATION): a browser addition with no original. F4, Select
@@ -1568,7 +1600,7 @@ const stickLab = REPLAY_WORLD ? null : installStickLab({
  * one at a time. Never in a replay frame; each mode still refuses a networked match itself.
  */
 const training: TrainingMenu | null = REPLAY_WORLD || !aimTrainer || !practice ? null : installTrainingMenu({
-  modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, lab: stickLab, archive: () => loaded?.archive ?? null }),
+  modes: trainingModes({ trainer: aimTrainer, practice, zombies: zombies || null, lab: stickLab, tracking: targetTracking, archive: () => loaded?.archive ?? null }),
   touch: touchDevice,
 });
 /** The name the player set (`s2u.mp.name`), or '' for the server's guest name (W3.R12). */
@@ -1978,6 +2010,8 @@ function padFrame(dt: number): void {
   if (trainingOwns) down.clear();                      // open, the pad is its: the START menu and the game see no button
   const labOwns = stickLab?.pad(down) === true;        // STICK_LAB_ADAPTATION: its results screen open, the pad is its
   if (labOwns) down.clear();
+  const trackingOwns = targetTracking?.pad(down) === true;   // TARGET_TRACKING_ADAPTATION: as the stick lab's, its results screen
+  if (trackingOwns) down.clear();
   const start = startMenu.pad(down, input, dt);        // MATCH-01: the START menu first; up, the pad is its own
   if (matchAbort.frame(dt)) { net?.close(); for (const line of abortLines(false)) hud.postMessage(line); }
   const chat = taunts.pad(start.held, start.input);
@@ -1986,7 +2020,7 @@ function padFrame(dt: number): void {
   document.body.classList.toggle('is-taunts-open', chat.owns || editorOwns || nativeSettings.isOpen());   // the page's chrome off the native editor (`./styles.css`)
   // The ARMORY (web sprint 5 S3): open, the pad is its; no button opens it (the owner's ruling, 2026-10-02).
   armoryPart.stick(polled, edges, playOn && !(start.owns || editorOwns || chat.owns));   // AM-2 (research 340 §2): the ARMORY's dialog takes the stick's flick, as the original's (read before the press: F2)
-  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || trainingOwns || labOwns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away, the Training menu or the stick lab's results open: screens over the game
+  const menu = start.owns || editorOwns || chat.owns || practice?.holdsInput() === true || trainingOwns || labOwns || trackingOwns || playOn && (armory.isOpen() ? armory.pad(edges) : exchangePart.pad(edges));   // grenade practice's camera away, the Training menu, the stick lab's or target tracking's results open: screens over the game
   // Browser safeguard: no consumed button becomes a game press/release after close or round reset.
   input = exchangeInput.frame(input, menu);
   // WM-STICK (OT.R130, `./menuStick`): the Circle pop-up's guard leaves a moving player his stick -- the move pair on past
@@ -2484,6 +2518,7 @@ async function boot(): Promise<void> {
       if (practice?.session.live() && aimTrainer?.range.active !== true) practice?.stop();   // grenades at the range: the range stopped, practice with it
       practice?.frame(dt);            // grenade practice: after the grenades' step, the pouch topped up and its camera placed for the draw
       stickLab?.frame(dt);            // STICK_LAB_ADAPTATION: the reticle's aim read, the lab's rings placed for the draw
+      targetTracking?.frame(dt);      // TARGET_TRACKING_ADAPTATION: the reticle's ray on the drawn bodies, the target's glow set for the draw
       view?.frame(fly.camera, dt, firearm.renderView());   // the flares turn, the LODs pick, the oceans scroll -- before the draw (PF-29: the zoom's view; PV-7b: the watched player's while the view is drawn)
       if (rehearsal) {                 // #21: the walk's first draws, before this frame's render clears over them
         const b = rehearsal;
@@ -2863,9 +2898,10 @@ function connectNet(map: LoadedMap): void {
         ...(TESTROOM_SIDE === 'seal' ? {} : { soloSide: testroomSoloSide(TESTROOM_SIDE) }),   // TESTROOM-SIDE (an adaptation): `?side=terrorist` seats it a Terrorist
         // AIM_TRAINER_ADAPTATION: the trainer's hooks (its targets' steps and round start, the combat report it reads) and its
         // targets' sides ahead of the page's own; with no target seated, the side above, unchanged.
-        ...(aimTrainer ? {
-          ...aimTrainer.roomOptions(),
-          soloSide: ((base) => (id: number) => aimTrainer.range.sideOf(id) ?? base?.(id))(TESTROOM_SIDE === 'seal' ? undefined : testroomSoloSide(TESTROOM_SIDE)),
+        // TARGET_TRACKING_ADAPTATION: target tracking's beside them, and its targets' name held deathless.
+        ...(aimTrainer && targetTracking ? {
+          ...targetTracking.roomOptions(aimTrainer.roomOptions()),
+          soloSide: ((base) => (id: number) => aimTrainer.range.sideOf(id) ?? targetTracking.range.sideOf(id) ?? base?.(id))(TESTROOM_SIDE === 'seal' ? undefined : testroomSoloSide(TESTROOM_SIDE)),
         } : {}),
         bodies: hitBodiesOfPage(map, playClips),        // each side's own capsules, as the server's (`./teamBody`)
         // RB-47 (RB.R4, RB.R6; OT.R114, a browser adaptation): the mouse's turn cap off -- the player's mover on the open look
@@ -2938,6 +2974,7 @@ function show(map: LoadedMap): void {
   offlineHold.clear();
   aimTrainer?.reset();                            // AIM_TRAINER_ADAPTATION: a new map ends the run (its room goes with it)
   stickLab?.reset();                              // STICK_LAB_ADAPTATION: a new map ends the lab's run, the stored stick back
+  targetTracking?.reset();                        // TARGET_TRACKING_ADAPTATION: and the tracking session (its targets go with the old room)
   const t0 = performance.now();
   loaded = map;
   const pieceList = document.getElementById('model-pack-pieces');

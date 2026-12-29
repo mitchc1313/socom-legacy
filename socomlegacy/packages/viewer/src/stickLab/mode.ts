@@ -13,6 +13,7 @@
 import { STICK_PRESET_CUSTOM, stickTunersOfPreset } from '@s2u/ui';
 import { CircleGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, type Object3D } from 'three';
 import { RIGHT_STICK, type StickConfig } from '../look';
+import { screenInput } from '../training/screenInput';
 import { adviceOf, recommend, recommendDeadZone, type LabResult } from './advice';
 import { TARGET_RADIUS_DEG, TARGET_SIZE_ORDER, TRACK_SECONDS, TRACK_SPEED_DEG, TRACK_SPEED_ORDER, type TargetSize, type TrackSpeed, type Vec2 } from './drills';
 import { azElOf, dirOf, wrapDeg, type FlickResult } from './measure';
@@ -147,8 +148,6 @@ const pct = (x: number | null): string => (x === null ? '-' : `${Math.round(x * 
 const secs = (x: number | null): string => (x === null ? '-' : `${x.toFixed(2)} s`);
 const deg = (x: number): string => `${Math.round(x)}°`;
 const name = (id: LabSettingId): string => LAB_SETTINGS[id].name;
-const typing = (t: EventTarget | null): boolean =>
-  t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
 
 export function installStickLab(deps: StickLabDeps): StickLab {
   if (!document.getElementById('stick-lab-style')) {
@@ -327,14 +326,7 @@ export function installStickLab(deps: StickLabDeps): StickLab {
   const scrButtons = screen.querySelector('.sl-buttons') as HTMLElement, scrNote = screen.querySelector('.sl-note') as HTMLElement;
   const scrTitle = screen.querySelector('h2') as HTMLElement, scrExtra = screen.querySelector('.sl-extra') as HTMLElement;
   screen.addEventListener('click', (e) => { if (e.target === screen) closeResults(); });
-  let focusAt = 0;
-  const buttons = (): HTMLButtonElement[] => [...scrButtons.querySelectorAll('button')];
-  const focus = (i: number): void => {
-    const bs = buttons();
-    if (!bs.length) return;
-    focusAt = (i + bs.length) % bs.length;
-    bs[focusAt]!.focus();
-  };
+  const input = screenInput({ open: () => !screen.hidden, buttons: () => [...scrButtons.querySelectorAll('button')], close: () => closeResults() });
 
   /** A row of a results table: its name, its numbers, and (a sweep's) the DEAD ZONE slider's position for its dead zone. */
   interface Row { label: string; r: LabResult; slider?: number }
@@ -511,7 +503,7 @@ export function installStickLab(deps: StickLabDeps): StickLab {
     }));
     scrNote.textContent = message;
     screen.hidden = false;
-    focus(0);
+    input.focus(0);
   };
   const closeResults = (): void => {
     if (screen.hidden) return;
@@ -691,45 +683,14 @@ export function installStickLab(deps: StickLabDeps): StickLab {
     render(v, push, aim);
   };
 
-  // ---- the results screen's keys and pad
-  const onKey = (e: KeyboardEvent): void => {
-    if (screen.hidden || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || /^F\d+$/.test(e.code)) return;
-    e.stopImmediatePropagation();                            // open, the game hears no key
-    const prev = e.code === 'ArrowLeft' || e.code === 'ArrowUp', next = e.code === 'ArrowRight' || e.code === 'ArrowDown';
-    const press = e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space', close = e.code === 'Escape' || e.code === 'Backspace';
-    if (!prev && !next && !press && !close) return;
-    e.preventDefault();
-    if (prev) focus(focusAt - 1);
-    else if (next) focus(focusAt + 1);
-    else if (press && !e.repeat) buttons()[focusAt]?.click();
-    else if (close) closeResults();
-  };
-  window.addEventListener('keydown', onKey, true);
-
-  let was: ReadonlySet<string> = new Set();
-  const held = new Set<string>();
-  const pad = (down: ReadonlySet<string>): boolean => {
-    const pressed = (b: string): boolean => down.has(b) && !was.has(b);
-    const take = (): void => { for (const b of down) held.add(b); };
-    if (!screen.hidden) {
-      if (pressed('Left') || pressed('Up')) focus(focusAt - 1);
-      else if (pressed('Right') || pressed('Down')) focus(focusAt + 1);
-      if (pressed('Cross')) { take(); buttons()[focusAt]?.click(); }
-      else if (pressed('Circle') || pressed('Triangle') || pressed('Start')) { take(); closeResults(); }
-    }
-    for (const b of [...held]) if (!down.has(b)) held.delete(b);   // a button the screen took is its until let go
-    was = new Set(down);
-    return !screen.hidden || held.size > 0;
-  };
-
   return {
-    start, stop: () => stop(), active: () => session.active(), frame, pad,
+    start, stop: () => stop(), active: () => session.active(), frame, pad: (down) => input.pad(down),
     resultsOpen: () => !screen.hidden,
     view: () => session.view(),
     reset: () => stop('Stopped: a new map.'),
     dispose: () => {
       stop();
-      window.removeEventListener('keydown', onKey, true);
+      input.dispose();
       rings?.removeFromParent();
       for (const el of [panel, hud, side, arrow, screen]) el.remove();
     },
