@@ -18,6 +18,7 @@
     "dump-textures": "tsx tools/dump-textures.ts",
     "export-gltf": "tsx tools/export-gltf.ts",
     "dev": "vite --config packages/viewer/vite.config.ts",
+    "desktop-link": "node tools/desktop-link.mjs",
     "forge:agent": "tsx tools/forge-agent-dev.ts",
     "build": "node tools/page-build.mjs --config packages/viewer/vite.config.ts",
     "dump-sounds": "tsx tools/dump-sounds.ts"

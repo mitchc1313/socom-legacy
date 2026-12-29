@@ -77,6 +77,10 @@ npm run dev            # the client at http://localhost:5173
 Open the page, choose **Disc source**, and point it at your ISO or folder. The page checks the disc and can keep it
 in the browser's storage so later starts skip the picker. Then **Play SOCOM II**.
 
+**Start it from your desktop:** run `npm run desktop-link` once. It puts a *SOCOM Legacy test room* shortcut on your
+desktop (Windows, macOS or Linux). Double-click it to start the dev server and open the test room; close its window to
+stop the server. It installs the dependencies itself when they are missing or have changed.
+
 **For development:**
 
 ```sh
