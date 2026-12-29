@@ -39,6 +39,8 @@ import { bodyMergeOn, mergeSkins, normalsOf, type MergeSource } from './bodyMerg
 
 export interface BodyView {
   group: Group;
+  /** The meshes the body built, its skin's and its gear's: never a weapon or a prop hung on it. */
+  readonly meshes: readonly Mesh[];
   /** What `stats().body` reports for the controller's pose check. */
   stats: BodyStats & {
     character: string | null; model: string; dressedBy: string; fittingNames: string[]; missing: string[];
@@ -251,6 +253,7 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
       if (group) group.sources.push(source); else into.set(key, { like, sources: [source] });
       return true;
     };
+    const meshes: Mesh[] = [];
     for (const sub of body.subMeshes) {
       if (sub.textureName !== null && merges({ ...sub, textureName: sub.textureName, colors: null }, sub.fog, CULL)) continue;
       const geometry = borrow(resources.geometry.acquire(sub, 'skin', () => {
@@ -266,7 +269,7 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
       }));
       const mesh = new SkinnedMesh(geometry, materialFor(sub.textureName, sub.fog, CULL));
       mesh.name = `${body.model} ${sub.textureName ?? 'untextured'}`;
-      group.add(mesh);
+      group.add(mesh); meshes.push(mesh);
       mesh.bind(skeleton, new Matrix4());         // bound at the model origin: the bind pose is the identity pose
       // CPS H9, the body cull: culled by a bound that follows the pose (`./bodyCullBound`), not the bind pose's bounds;
       // unculled, as before, when the mesh is outside what the bound covers. A CPU-side browser adaptation: no pixel changes.
@@ -315,7 +318,7 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
       const { geometry, material } = mergedDraw(m, like, true);
       const mesh = new SkinnedMesh(geometry, material);
       mesh.name = `${body.model} merged ${m.sources} of ${m.textures.length} textures`;
-      group.add(mesh);
+      group.add(mesh); meshes.push(mesh);
       mesh.bind(skeleton, new Matrix4());
       cullByBones(mesh);
     }
@@ -342,7 +345,7 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
         const { geometry, material } = mergedDraw(m, like, false);
         const mesh = new Mesh(geometry, material);
         mesh.name = `${fitting.name} merged ${m.sources} of ${m.textures.length} textures`;
-        holder.add(mesh);
+        holder.add(mesh); meshes.push(mesh);
       }
       for (const m of fitting.meshes) {
         if (slotted.has(m)) continue;
@@ -350,7 +353,7 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
         const mesh = new Mesh(geometry,
           materialFor(m.textureName, m.fog, m.cull));
         mesh.name = `${fitting.name} ${m.textureName ?? 'untextured'}`;
-        holder.add(mesh);
+        holder.add(mesh); meshes.push(mesh);
       }
     }
 
@@ -367,7 +370,7 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
     }>();
     const hiddenGear = (): string[] => body.fittings.map((f) => f.name).filter((n) => gear.get(n)?.visible === false);
     const view: BodyView = {
-      group,
+      group, meshes,
       stats: {
         ...body.stats, character: body.character, model: body.model, dressedBy: body.dressedBy,
         fittingNames: body.fittings.map((f) => f.name), missing: body.missing, height: body.height, eye: body.eye,

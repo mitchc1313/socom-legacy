@@ -33,6 +33,7 @@ Start) closes. While it is open, every key but the function keys is the menu's a
 | Grenade practice | grenade practice on its own (the offline room stood down, the page fills the pouch) |
 | Grenades at the range | the range's grenade drill with the room keeping the pouch full, and grenade practice live over it |
 | Stick lab | the stick lab with its panel's choices ([`2026-12-15-test-room-stick-lab.md`](2026-12-15-test-room-stick-lab.md)) |
+| Target tracking | target tracking with its panel's choices ([`2026-12-29-test-room-target-tracking.md`](2026-12-29-test-room-target-tracking.md)) |
 | Zombies | the zombies' waves; Crossroads (MP72) only |
 | Stop training | stops whatever runs |
 

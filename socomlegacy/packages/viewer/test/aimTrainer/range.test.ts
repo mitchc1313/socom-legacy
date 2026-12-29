@@ -412,3 +412,26 @@ describe('the number of targets', () => {
     expect(counts).toEqual([DRILLS.moving.targets, MAX_TARGETS, 1]);
   });
 });
+
+describe('a target taken away (TARGET_TRACKING_ADAPTATION)', () => {
+  it('leaves the room alive, and the next one comes after the drill\'s own wait; no other seat can be', () => {
+    const r = rig(settings({ drill: 'tracking' }));
+    r.tick(30);
+    const [first] = r.targets();
+    expect(r.targets()).toHaveLength(1);
+    expect(r.range.replace(PLAYER)).toBe(false);
+    expect(r.range.replace(first!)).toBe(true);
+    expect(r.targets()).toHaveLength(0);
+    expect(r.range.replace(first!)).toBe(false);
+    expect(r.heard.some((e) => e.type === 'kill')).toBe(false);
+    r.tick(DRILLS.tracking.respawnTicks[1] + 2);
+    expect(r.targets()).toHaveLength(1);
+    expect(r.loop.room.player(PLAYER)!.alive).toBe(true);
+  });
+
+  it('its targets are called what the range is told, TARGET otherwise', () => {
+    const r = rig(settings());
+    r.tick(5);
+    expect(r.loop.room.lobby.member(r.targets()[0]!)!.name).toBe('TARGET');
+  });
+});

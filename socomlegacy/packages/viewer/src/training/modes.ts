@@ -8,9 +8,10 @@
  * room's blast did (`../main` hands the trainer's `onBlast` to the session's `blast`).
  *
  * The stick lab (STICK_LAB_ADAPTATION, `../stickLab/mode`): the game's own look-stick presets in turn on fixed drills,
- * with its panel's choices; offered where the page mounts it.
+ * with its panel's choices; offered where the page mounts it. Target tracking (TARGET_TRACKING_ADAPTATION,
+ * `../targetTracking/mode`): a moving person kept under the crosshair for a minute and a half, the same way.
  */
-import type { DrillId } from '../aimTrainer/drills';
+import type { TrainerDrillId } from '../aimTrainer/drills';
 import type { TrainingMode } from './menu';
 
 export const TRAINING_ZOMBIES_CROSSROADS = 'Zombies run on Crossroads only: load Crossroads (MP72) first.';
@@ -19,7 +20,7 @@ export const TRAINING_ZOMBIES_REFUSED = 'Zombies did not start: the Zombies line
 export interface TrainingModeDeps {
   trainer: {
     readonly range: { readonly active: boolean };
-    start(patch?: { drill?: DrillId; unlimitedGrenades?: boolean }): true | string;
+    start(patch?: { drill?: TrainerDrillId; unlimitedGrenades?: boolean }): true | string;
     stop(): void;
   };
   practice: {
@@ -29,6 +30,8 @@ export interface TrainingModeDeps {
   };
   /** The stick lab (`../stickLab/mode`); absent or null where the page mounts none. */
   lab?: { active(): boolean; start(): true | string; stop(): void } | null;
+  /** Target tracking (`../targetTracking/mode`); absent or null where the page mounts none. */
+  tracking?: { active(): boolean; start(): true | string; stop(): void } | null;
   /** Null where the build mounts no zombies. */
   zombies: { start(): Promise<boolean>; reset(): void; stats(): { phase: string } } | null;
   /** The map loaded (`LoadedMap.archive`), or null. */
@@ -36,7 +39,7 @@ export interface TrainingModeDeps {
 }
 
 export function trainingModes(deps: TrainingModeDeps): TrainingMode[] {
-  const { trainer, practice, zombies, lab } = deps;
+  const { trainer, practice, zombies, lab, tracking } = deps;
   const practising = (): boolean => practice.session.phase() !== 'off';
   const modes: TrainingMode[] = [
     {
@@ -74,6 +77,15 @@ export function trainingModes(deps: TrainingModeDeps): TrainingMode[] {
       active: () => lab.active(),
       start: () => lab.start(),
       stop: () => lab.stop(),
+    });
+  }
+  if (tracking) {
+    modes.push({
+      id: 'target-tracking', name: 'Target tracking',
+      blurb: 'Keep your crosshair on a moving person for 90 seconds: they glow while you are on them, and 5 seconds clears one. Fire while you track.',
+      active: () => tracking.active(),
+      start: () => tracking.start(),
+      stop: () => tracking.stop(),
     });
   }
   if (zombies) {

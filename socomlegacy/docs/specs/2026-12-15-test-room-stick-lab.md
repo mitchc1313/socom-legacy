@@ -112,8 +112,8 @@ gives back the stick the options store (`playOptions.current().stick`). If somet
 ## How to open it
 
 - **Training menu** (F4; on a pad, hold Select and press Start; on a touch screen, the *Training* button): the *Stick lab*
-  entry, before *Zombies*, starts a run with the panel's choices. One mode runs at a time: the lab's start stops the
-  range, grenade practice and zombies, and any of those starting stops the lab and says which one did.
+  entry, before *Target tracking*, starts a run with the panel's choices. One mode runs at a time: the lab's start stops the
+  range, grenade practice, target tracking and zombies, and any of those starting stops the lab and says which one did.
 - **Side panel:** the *Stick lab* section sets the run, the setting for a check, a sweep or one drill, the ring size and
   the tracking speed. For a sweep it lists the dead zones the run will try. It has *Start*, *Results* and *Clear
   results*, and lists what each preset does to the look stick. *Results* shows the comparison and the latest sweep.

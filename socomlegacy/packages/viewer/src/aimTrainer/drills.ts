@@ -12,7 +12,10 @@
 export const AIM_TRAINER_ADAPTATION = 'the test room\'s aim trainer: a browser addition with no original -- targets are seats of the page\'s own offline room, hit by the room\'s own damage' as const;
 
 export type V3 = [number, number, number];
-export type DrillId = 'static' | 'moving' | 'reaction' | 'duel' | 'grenades';
+/** The drills the aim trainer's panel offers (`DRILL_ORDER`). */
+export type TrainerDrillId = 'static' | 'moving' | 'reaction' | 'duel' | 'grenades';
+/** Every drill a range runs: the panel's, and the target tracking mode's own (`../targetTracking/mode`). */
+export type DrillId = TrainerDrillId | 'tracking';
 export type RangeId = 'close' | 'medium' | 'long' | 'extreme' | 'mixed';
 /** A stance as `../net/protocol` `STANCE_CODES` numbers it: 0 stand, 1 crouch, 2 prone. */
 export type Stance = 0 | 1 | 2;
@@ -72,8 +75,15 @@ export const DRILLS: Readonly<Record<DrillId, DrillSpec>> = {
     blurb: 'Targets stand still in groups, close enough for one grenade to catch several. Grenades at the range (Training, F4) keeps your pouch full and shows what each throw did.',
     targets: 4, moves: false, firesBack: false, seconds: null, arcDeg: 30, respawnTicks: [90, 150], tether: 0, separation: 20, cluster: 50,
   },
+  // TARGET_TRACKING_ADAPTATION (`../targetTracking/mode`): one target moving as the moving drill's do, the next up at once.
+  // It is that mode's drill, never the trainer panel's.
+  tracking: {
+    id: 'tracking', name: 'Target tracking', blurb: 'One person at a time strafes, stops, crouches, goes prone and peeks. Keep your crosshair on them.',
+    targets: 1, moves: true, firesBack: false, seconds: null, arcDeg: 40, respawnTicks: [15, 15], tether: 40, separation: 0,
+  },
 };
-export const DRILL_ORDER: readonly DrillId[] = ['static', 'moving', 'reaction', 'duel', 'grenades'];
+/** The panel's drills, in its order. */
+export const DRILL_ORDER: readonly TrainerDrillId[] = ['static', 'moving', 'reaction', 'duel', 'grenades'];
 
 /**
  * The most targets a player may choose: a side's seats, the room's 8 a side (`../../../match/src/room` `teamSize`, the

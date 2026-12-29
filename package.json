@@ -22,6 +22,7 @@
     "test:changed": "npm run test:changed -w @s2u/socomlegacy",
     "build": "npm run build -w @s2u/socomlegacy",
     "dev": "npm run dev -w @s2u/socomlegacy",
+    "desktop-link": "npm run desktop-link -w @s2u/socomlegacy --",
     "extract-maps": "npm run extract-maps -w @s2u/socomlegacy"
   }
 }
